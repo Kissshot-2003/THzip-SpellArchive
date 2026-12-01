@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime};
 
 use crate::backend::NameOptions;
 use crate::backend::common::{detect_conflict, ratio_suspicious};
@@ -702,30 +702,20 @@ fn map_entry_error(err: zip::result::ZipError) -> ArchiveError {
     }
 }
 
-/// zip 的 DOS 时间是无时区的本地墙钟时间。这里按「墙钟数字」转成
-/// `SystemTime`（当作 UTC 存放），显示层用同样的语义格式化即可保持数字不变。
+/// zip 的 DOS 时间是无时区的本地墙钟。这里按本机时区还原成真实时刻，
+/// 保证解压落盘的文件时间和界面显示都对得上。
 fn dos_to_system_time(dt: zip::DateTime) -> Option<SystemTime> {
     let (year, month, day) = (dt.year() as i64, dt.month() as i64, dt.day() as i64);
     let (hour, minute, second) = (dt.hour() as i64, dt.minute() as i64, dt.second() as i64);
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-
-    let days = days_from_civil(year, month, day);
-    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
-    if secs < 0 {
-        return None;
-    }
-    Some(UNIX_EPOCH + Duration::from_secs(secs as u64))
-}
-
-/// Howard Hinnant 的 civil_from_days 逆向算法。
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let yoe = year - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    crate::time::local_to_system_time(
+        year as u16,
+        month as u32,
+        day as u32,
+        hour as u32,
+        minute as u32,
+        second as u32,
+    )
 }

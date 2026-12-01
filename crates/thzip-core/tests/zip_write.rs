@@ -96,6 +96,60 @@ fn packs_tree_and_extracts_roundtrip() {
 }
 
 #[test]
+fn zip_roundtrip_keeps_local_wall_clock_mtime() {
+    use std::time::Duration;
+
+    let dir = TempDir::new("mtime-wall");
+    let src = build_source(dir.path());
+    let file = src.join("说明.txt");
+    let wall = thzip_core::time::local_to_system_time(2021, 4, 5, 6, 7, 8).unwrap();
+    thzip_core::safety::set_mtime(&file, wall).unwrap();
+
+    let archive = dir.path().join("mtime.zip");
+    let entries = scan_inputs(&[src], &Limits::default()).unwrap();
+    let mut writer = backend::create_writer(&archive, ArchiveKind::Zip, Method::Deflate).unwrap();
+    write_entries(
+        writer.as_mut(),
+        &entries,
+        Some(Method::Deflate),
+        &CancelToken::new(),
+        &|_| {},
+    )
+    .unwrap();
+    writer.finish().unwrap();
+
+    // 读回来的条目时间应是「同一堵墙钟」对应的真实时刻。
+    let reader = backend::open(&archive, None).unwrap();
+    let entry = reader
+        .entries()
+        .iter()
+        .find(|entry| entry.display.as_ref().ends_with("说明.txt"))
+        .unwrap();
+    let parts = thzip_core::time::to_local_parts(entry.mtime.unwrap()).unwrap();
+    assert_eq!(
+        (parts.0, parts.1, parts.2, parts.3, parts.4),
+        (2021, 4, 5, 6, 7)
+    );
+    assert!(parts.5.abs_diff(8) <= 2, "秒数漂移过大: {parts:?}");
+
+    // 解压落盘后 Explorer 看到的还是同一个本地时间（DOS 2 秒粒度）。
+    let target = dir.path().join("extracted");
+    extract_all(&archive, &target);
+    let got = std::fs::metadata(target.join("素材/说明.txt"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let diff = match got.duration_since(wall) {
+        Ok(diff) => diff,
+        Err(err) => err.duration(),
+    };
+    assert!(
+        diff <= Duration::from_secs(2),
+        "解压后时间偏差过大: {diff:?}"
+    );
+}
+
+#[test]
 fn cancelled_write_leaves_no_output() {
     let dir = TempDir::new("cancel");
     let src = build_source(dir.path());

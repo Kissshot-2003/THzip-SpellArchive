@@ -16,6 +16,7 @@ pub mod reader;
 pub mod safety;
 pub mod secret;
 pub mod task;
+pub mod time;
 pub mod types;
 pub mod writer;
 

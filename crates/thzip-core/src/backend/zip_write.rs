@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime};
 
 use crate::error::{ArchiveError, FailReason, path_text};
 use crate::safety::atomic_fs::AtomicFile;
@@ -286,66 +286,8 @@ fn map_zip_error(err: zip::result::ZipError) -> ArchiveError {
 }
 
 /// 文件修改时间 → DOS 时间（zip 语义是本地墙钟）。失败时保留默认时间。
-#[cfg(windows)]
-#[allow(unsafe_code)]
 fn system_time_to_dos(time: SystemTime) -> Option<zip::DateTime> {
-    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
-    use windows_sys::Win32::System::Time::FileTimeToSystemTime;
-
-    const WINDOWS_EPOCH_OFFSET: u64 = 11_644_473_600;
-
-    let since_epoch = time.duration_since(UNIX_EPOCH).ok()?;
-    let ticks = since_epoch
-        .as_secs()
-        .saturating_add(WINDOWS_EPOCH_OFFSET)
-        .checked_mul(10_000_000)?
-        .saturating_add(since_epoch.subsec_nanos() as u64 / 100);
-    let utc = FILETIME {
-        dwLowDateTime: ticks as u32,
-        dwHighDateTime: (ticks >> 32) as u32,
-    };
-
-    let mut local = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    if unsafe { FileTimeToLocalFileTime(&utc, &mut local) } == 0 {
-        return None;
-    }
-
-    let mut st = SYSTEMTIME {
-        wYear: 0,
-        wMonth: 0,
-        wDayOfWeek: 0,
-        wDay: 0,
-        wHour: 0,
-        wMinute: 0,
-        wSecond: 0,
-        wMilliseconds: 0,
-    };
-    if unsafe { FileTimeToSystemTime(&local, &mut st) } == 0 {
-        return None;
-    }
-
-    zip::DateTime::from_date_and_time(
-        st.wYear,
-        st.wMonth as u8,
-        st.wDay as u8,
-        st.wHour as u8,
-        st.wMinute as u8,
-        st.wSecond as u8,
-    )
-    .ok()
-}
-
-#[cfg(not(windows))]
-fn system_time_to_dos(time: SystemTime) -> Option<zip::DateTime> {
-    let since_epoch = time.duration_since(UNIX_EPOCH).ok()?;
-    let secs = since_epoch.as_secs() as i64;
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day, hour, minute, second) = crate::time::to_local_parts(time)?;
     if !(1980..=2107).contains(&year) {
         return None;
     }
@@ -353,23 +295,9 @@ fn system_time_to_dos(time: SystemTime) -> Option<zip::DateTime> {
         year as u16,
         month as u8,
         day as u8,
-        (rem / 3_600) as u8,
-        ((rem % 3_600) / 60) as u8,
-        (rem % 60) as u8,
+        hour as u8,
+        minute as u8,
+        second as u8,
     )
     .ok()
-}
-
-#[cfg(not(windows))]
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }

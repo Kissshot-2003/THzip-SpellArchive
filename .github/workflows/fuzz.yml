@@ -44,12 +44,22 @@ jobs:
         run: cargo install cargo-fuzz --locked
 
       - name: Expose ASan runtime on PATH
-        env:
-          RUSTUP_TOOLCHAIN: nightly
+        shell: pwsh
         run: |
-          $sysroot = (rustc --print sysroot).Trim()
-          $bin = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin'
-          if (-not (Test-Path $bin)) { throw "ASan runtime directory not found: $bin" }
+          # ASan 链接的是 clang_rt.asan_dynamic-x86_64.dll，它随 Visual Studio
+          # 的 MSVC 工具集分发，不在 Rust sysroot 里，也不在系统 PATH 上。
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath
+          if (-not $vsPath) { throw "Visual Studio with MSVC tools not found" }
+
+          $msvc = Get-ChildItem (Join-Path $vsPath 'VC\Tools\MSVC') -Directory |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          $bin = Join-Path $msvc.FullName 'bin\Hostx64\x64'
+          $dll = Join-Path $bin 'clang_rt.asan_dynamic-x86_64.dll'
+          if (-not (Test-Path $dll)) { throw "ASan runtime not found: $dll" }
+
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Fuzz ${{ matrix.target }}

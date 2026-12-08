@@ -1,7 +1,7 @@
 name: Fuzz
 
 # 定时模糊测试。设计文档的退出标准是「连续 72 小时无崩溃」，
-# GitHub 单 job 上限 6 小时，故这里每次跑 15 分钟 × 6 个目标作为回归网；
+# GitHub 单 job 上限 6 小时，故这里每次跑 15 分钟 × 5 个目标作为回归网；
 # 72 小时的长跑需要在自有机器上执行（见 README「模糊测试」）。
 on:
   schedule:
@@ -25,9 +25,12 @@ jobs:
           - tar_header
           - fuzz_path_sanitize
     env:
-      # 顶层 .cargo/config.toml 给 MSVC 目标开了 crt-static，libfuzzer 需要动态 CRT；
-      # CARGO_ENCODED_RUSTFLAGS 优先级最高，这里清空以覆盖 config。
-      CARGO_ENCODED_RUSTFLAGS: ""
+      # 顶层 .cargo/config.toml 给 MSVC 目标开了 crt-static，libfuzzer 需要动态 CRT。
+      # 这里用 RUSTFLAGS 覆盖 config（环境变量优先级更高），cargo-fuzz 会把
+      # sancov、--cfg fuzzing 和 -Clink-arg=/include:main 追加在它后面。
+      # 不要用 CARGO_ENCODED_RUSTFLAGS：空值会整体吞掉 cargo-fuzz 注入的 RUSTFLAGS，
+      # 丢掉 /include:main 后 MSVC 找不到 libFuzzer 的 main，报 LNK1561。
+      RUSTFLAGS: "-C target-feature=-crt-static"
     steps:
       - uses: actions/checkout@v7
 
@@ -40,8 +43,35 @@ jobs:
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
 
+      - name: Expose ASan runtime on PATH
+        shell: pwsh
+        run: |
+          # ASan 链接的是 clang_rt.asan_dynamic-x86_64.dll，它随 Visual Studio
+          # 的 MSVC 工具集分发，不在 Rust sysroot 里，也不在系统 PATH 上。
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath
+          if (-not $vsPath) { throw "Visual Studio with MSVC tools not found" }
+
+          $msvc = Get-ChildItem (Join-Path $vsPath 'VC\Tools\MSVC') -Directory |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          $bin = Join-Path $msvc.FullName 'bin\Hostx64\x64'
+          $dll = Join-Path $bin 'clang_rt.asan_dynamic-x86_64.dll'
+          if (-not (Test-Path $dll)) { throw "ASan runtime not found: $dll" }
+
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Fuzz ${{ matrix.target }}
-        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=900 -rss_limit_mb=4096
+        env:
+          # 仓库根的 rust-toolchain.toml 把 channel 锁在 stable，会盖掉
+          # dtolnay/rust-toolchain@nightly 装的版本；RUSTUP_TOOLCHAIN 优先级最高，
+          # 这里显式指向 nightly，否则 -Zsanitizer=address 会被 rustc 拒绝。
+          RUSTUP_TOOLCHAIN: nightly
+        # /INCLUDE:main 由 fuzz/build.rs 只加到 fuzz 可执行文件上。cargo-fuzz
+        # 默认的全局注入会连 sevenz-rust2 的 cdylib 一起污染，DLL 链接时报
+        # unresolved external symbol main，所以这里显式关掉它。
+        run: cargo fuzz run ${{ matrix.target }} --no-include-main-msvc -- -max_total_time=900 -rss_limit_mb=4096
 
       - name: Upload crash artifacts
         if: failure()

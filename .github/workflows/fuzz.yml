@@ -49,7 +49,10 @@ jobs:
           # dtolnay/rust-toolchain@nightly 装的版本；RUSTUP_TOOLCHAIN 优先级最高，
           # 这里显式指向 nightly，否则 -Zsanitizer=address 会被 rustc 拒绝。
           RUSTUP_TOOLCHAIN: nightly
-        run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=900 -rss_limit_mb=4096
+        # /INCLUDE:main 由 fuzz/build.rs 只加到 fuzz 可执行文件上。cargo-fuzz
+        # 默认的全局注入会连 sevenz-rust2 的 cdylib 一起污染，DLL 链接时报
+        # unresolved external symbol main，所以这里显式关掉它。
+        run: cargo fuzz run ${{ matrix.target }} --no-include-main-msvc -- -max_total_time=900 -rss_limit_mb=4096
 
       - name: Upload crash artifacts
         if: failure()

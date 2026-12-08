@@ -1,7 +1,7 @@
 name: Fuzz
 
 # 定时模糊测试。设计文档的退出标准是「连续 72 小时无崩溃」，
-# GitHub 单 job 上限 6 小时，故这里每次跑 15 分钟 × 6 个目标作为回归网；
+# GitHub 单 job 上限 6 小时，故这里每次跑 15 分钟 × 5 个目标作为回归网；
 # 72 小时的长跑需要在自有机器上执行（见 README「模糊测试」）。
 on:
   schedule:
@@ -25,9 +25,12 @@ jobs:
           - tar_header
           - fuzz_path_sanitize
     env:
-      # 顶层 .cargo/config.toml 给 MSVC 目标开了 crt-static，libfuzzer 需要动态 CRT；
-      # CARGO_ENCODED_RUSTFLAGS 优先级最高，这里清空以覆盖 config。
-      CARGO_ENCODED_RUSTFLAGS: ""
+      # 顶层 .cargo/config.toml 给 MSVC 目标开了 crt-static，libfuzzer 需要动态 CRT。
+      # 这里用 RUSTFLAGS 覆盖 config（环境变量优先级更高），cargo-fuzz 会把
+      # sancov、--cfg fuzzing 和 -Clink-arg=/include:main 追加在它后面。
+      # 不要用 CARGO_ENCODED_RUSTFLAGS：空值会整体吞掉 cargo-fuzz 注入的 RUSTFLAGS，
+      # 丢掉 /include:main 后 MSVC 找不到 libFuzzer 的 main，报 LNK1561。
+      RUSTFLAGS: "-C target-feature=-crt-static"
     steps:
       - uses: actions/checkout@v7
 

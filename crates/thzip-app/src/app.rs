@@ -1112,7 +1112,10 @@ impl ThzipApp {
                 self.archive_name = file_name(&path);
                 self.archive_kind = Some(kind);
                 self.archive_path = Some(path.clone());
-                self.remember_recent(path.clone());
+                // 内层归档是从临时目录打开的；写进最近列表的话，清理后就变成死链。
+                if !is_nested_temp(&path) {
+                    self.remember_recent(path.clone());
+                }
                 self.reader = Some(reader);
                 self.entries = entries.to_vec();
                 self.comment = comment;
@@ -1450,8 +1453,10 @@ impl ThzipApp {
                     .pending_open
                     .take_if(|(id, _)| *id == task)
                     .map(|(_, path)| path);
+                // 只有 Open 任务失败才值得重弹密码框；解压内层条目失败时
+                // 提示的是外层归档的密码，只会误导用户。
                 if error.is_password_related()
-                    && let Some(path) = failed_path.or_else(|| self.archive_path.clone())
+                    && let Some(path) = failed_path
                 {
                     self.pending_password = Some(PendingPassword {
                         path,
@@ -1828,8 +1833,7 @@ fn is_preview_image(name: &str) -> bool {
         .any(|extension| name.ends_with(extension))
 }
 
-/// 按扩展名判断条目是否看起来是归档。
-///
+/// 按扩展名判断条目是否看起来是归档。///
 /// 只用于决定右键菜单要不要显示「打开内层归档」；真正的格式判定仍由
 /// backend 的 magic bytes 在提取后完成。
 pub(crate) fn looks_like_archive(name: &str) -> bool {
@@ -1843,6 +1847,18 @@ pub(crate) fn looks_like_archive(name: &str) -> bool {
         base.len() > ext.len()
             && base.ends_with(ext)
             && base.as_bytes()[base.len() - ext.len() - 1] == b'.'
+    })
+}
+
+/// 是否是「打开内层归档」用的临时路径。
+///
+/// 内层归档解到 `%TEMP%\.thzip-spellarchive.nested.<pid>.<n>\…`，退出即清理；
+/// 这类路径不能进「最近打开」，否则用户下次点开是死链。
+pub(crate) fn is_nested_temp(path: &std::path::Path) -> bool {
+    const PREFIX: &str = ".thzip-spellarchive.nested.";
+    path.ancestors().any(|part| {
+        part.file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(PREFIX))
     })
 }
 

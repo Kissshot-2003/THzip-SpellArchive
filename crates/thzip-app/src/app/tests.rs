@@ -86,6 +86,19 @@ fn detects_archive_names_for_nested_open() {
 }
 
 #[test]
+fn nested_temp_paths_are_recognised() {
+    use super::is_nested_temp;
+    let base = std::env::temp_dir();
+    assert!(is_nested_temp(
+        &base
+            .join(".thzip-spellarchive.nested.1.2")
+            .join("inner.zip")
+    ));
+    assert!(!is_nested_temp(&base.join("inner.zip")));
+    assert!(!is_nested_temp(std::path::Path::new("C:/work/archive.zip")));
+}
+
+#[test]
 fn formats_task_eta_compactly() {
     use super::format_eta;
     assert_eq!(format_eta(3.4), "~0:03");

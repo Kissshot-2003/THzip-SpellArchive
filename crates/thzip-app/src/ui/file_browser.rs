@@ -11,15 +11,18 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let refresh = app.tr.t(TextKey::Refresh);
     let open_in_explorer = app.tr.t(TextKey::OpenInExplorer);
     let dir_label = app.dir.display().to_string();
-    let count_text = app.tr.tf(
-        TextKey::ItemCount,
-        &[("count", &app.dir_items.len().to_string())],
-    );
+    let filter_hint = app.tr.t(TextKey::FilterHint);
+    let no_matches = app.tr.t(TextKey::NoMatches);
+    let needle = app.dir_filter.trim().to_lowercase();
     let items = app
         .dir_items
         .iter()
+        .filter(|item| crate::app::search_matches(&needle, &item.name))
         .map(|item| (item.name.clone(), item.is_dir))
         .collect::<Vec<_>>();
+    let count_text = app
+        .tr
+        .tf(TextKey::ItemCount, &[("count", &items.len().to_string())]);
 
     let folder_icon = app.themes.texture(ResKey::IconFolder).map(|tex| tex.id());
     let file_icon = app.themes.texture(ResKey::IconFile).map(|tex| tex.id());
@@ -108,6 +111,19 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 });
             ui.add_space(10.0);
 
+            // 目录名过滤：与归档表共用同一套子串 / 通配 / 正则语法。
+            ui.horizontal(|ui| {
+                if !app.dir_filter.is_empty() && ui.small_button("×").clicked() {
+                    app.dir_filter.clear();
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.dir_filter)
+                        .hint_text(filter_hint)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+            ui.add_space(6.0);
+
             let mut navigate_to = None;
             let mut open_to = None;
             egui::ScrollArea::vertical()
@@ -165,6 +181,13 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                             }
                         }
                         ui.add_space(3.0);
+                    }
+                    if items.is_empty() && !app.dir_filter.is_empty() {
+                        ui.label(
+                            egui::RichText::new(no_matches)
+                                .size(12.0)
+                                .color(palette.text_sub),
+                        );
                     }
                 });
             if let Some(path) = navigate_to {

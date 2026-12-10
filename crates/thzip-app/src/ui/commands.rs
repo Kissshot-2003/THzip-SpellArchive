@@ -11,17 +11,23 @@ enum Command {
     Test,
     Pack,
     Settings,
+    RefreshDir,
+    DirUp,
+    Properties,
     ToggleTheme,
     ToggleLanguage,
 }
 
 impl Command {
-    const ALL: [Command; 7] = [
+    const ALL: [Command; 10] = [
         Command::Open,
         Command::Extract,
         Command::Test,
         Command::Pack,
         Command::Settings,
+        Command::RefreshDir,
+        Command::DirUp,
+        Command::Properties,
         Command::ToggleTheme,
         Command::ToggleLanguage,
     ];
@@ -33,6 +39,9 @@ impl Command {
             Command::Test => TextKey::TestArchive,
             Command::Pack => TextKey::Pack,
             Command::Settings => TextKey::Settings,
+            Command::RefreshDir => TextKey::Refresh,
+            Command::DirUp => TextKey::GoUp,
+            Command::Properties => TextKey::Properties,
             Command::ToggleTheme => TextKey::CmdToggleTheme,
             Command::ToggleLanguage => TextKey::CmdToggleLanguage,
         }
@@ -41,7 +50,9 @@ impl Command {
     /// 需要已打开归档的命令在无归档时禁用，避免回车后只得到一条错误状态。
     fn enabled(self, app: &ThzipApp) -> bool {
         match self {
-            Command::Extract | Command::Test => app.reader.is_some(),
+            Command::Extract | Command::Test | Command::Properties | Command::DirUp => {
+                app.reader.is_some()
+            }
             _ => true,
         }
     }
@@ -53,6 +64,9 @@ impl Command {
             Command::Test => app.start_test(),
             Command::Pack => app.open_pack_dialog(),
             Command::Settings => app.show_settings = true,
+            Command::RefreshDir => app.refresh_dir(),
+            Command::DirUp => app.archive_dir_up(),
+            Command::Properties => app.show_properties = true,
             Command::ToggleTheme => app.cycle_theme(ctx),
             // 语言切换要重建托盘与右键菜单，沿用统一入口。
             Command::ToggleLanguage => {

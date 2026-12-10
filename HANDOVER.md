@@ -759,6 +759,7 @@ UV 与目标矩形必须同时按比例裁剪；只裁 UV 会把左侧比例拉�
 | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
 | ↑ / ↓ / Home / End / PageUp / PageDown | 列表光标移动；按住 Shift 连选 |
 | Enter | 预览光标或选中条目 |
+| Esc | 先清搜索，再清选择 |
 | Ctrl+A | 全选当前搜索结果 |
 | Delete | 删除选中条目（确认后重写） |
 | F2 | 重命名单个选中条目 |

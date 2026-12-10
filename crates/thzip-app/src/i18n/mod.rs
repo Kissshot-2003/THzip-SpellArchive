@@ -328,6 +328,7 @@ pub enum TextKey {
     PropYes,
     PropNo,
     CopyInfo,
+    FilterHint,
 }
 
 impl TextKey {
@@ -605,6 +606,7 @@ impl TextKey {
         TextKey::PropYes,
         TextKey::PropNo,
         TextKey::CopyInfo,
+        TextKey::FilterHint,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -881,6 +883,7 @@ impl TextKey {
             TextKey::PropYes => "prop_yes",
             TextKey::PropNo => "prop_no",
             TextKey::CopyInfo => "copy_info",
+            TextKey::FilterHint => "filter_hint",
         }
     }
 }
@@ -1177,6 +1180,7 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PropYes => "是",
             TextKey::PropNo => "否",
             TextKey::CopyInfo => "复制信息",
+            TextKey::FilterHint => "过滤当前目录…",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1498,6 +1502,7 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PropYes => "Yes",
             TextKey::PropNo => "No",
             TextKey::CopyInfo => "Copy info",
+            TextKey::FilterHint => "Filter this folder…",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1821,6 +1826,7 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PropYes => "はい",
             TextKey::PropNo => "いいえ",
             TextKey::CopyInfo => "情報をコピー",
+            TextKey::FilterHint => "このフォルダーを絞り込む…",
         },
     }
 }

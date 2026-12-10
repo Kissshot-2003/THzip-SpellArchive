@@ -46,6 +46,8 @@ pub struct ThzipApp {
     pub dir_items: Vec<DirItem>,
     /// 文件浏览器的路径编辑框；None 表示只显示当前路径。
     pub dir_edit: Option<String>,
+    /// 文件浏览器的过滤词；只影响左侧列表，不写配置。
+    pub dir_filter: String,
     /// 最近打开的归档，最新的在前。
     pub recent_archives: Vec<PathBuf>,
 
@@ -153,6 +155,7 @@ impl ThzipApp {
             dir,
             dir_items: Vec::new(),
             dir_edit: None,
+            dir_filter: String::new(),
             recent_archives: prefs.recent_archives.iter().map(PathBuf::from).collect(),
             archive_name: String::new(),
             archive_kind: None,
@@ -1366,6 +1369,7 @@ impl ThzipApp {
         let (mut select_all, mut delete, mut rename, mut refresh) = (false, false, false, false);
         let (mut copy, mut preview) = (false, false);
         let (mut close_tab, mut next_tab, mut prev_tab) = (false, false, false);
+        let mut escape = false;
         let mut nav: Option<(RowMove, bool)> = None;
         let mut palette = false;
         ctx.input_mut(|input| {
@@ -1382,6 +1386,7 @@ impl ThzipApp {
                 delete = input.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
                 rename = input.consume_key(egui::Modifiers::NONE, egui::Key::F2);
                 refresh = input.consume_key(egui::Modifiers::NONE, egui::Key::F5);
+                escape = input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
                 // 标签页操作与浏览器 / 主流归档工具一致：Ctrl+W 关闭，Ctrl+Tab 轮换。
                 close_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::W);
                 next_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Tab);
@@ -1434,6 +1439,15 @@ impl ThzipApp {
         }
         if copy {
             self.copy_selected_names(ctx);
+        }
+        if escape {
+            // 一次 Esc 只退一层：先清搜索，再清选择。
+            if !self.search.is_empty() {
+                self.search.clear();
+            } else {
+                self.selected.clear();
+                self.last_selected = None;
+            }
         }
 
         if palette {

@@ -40,6 +40,8 @@ fn properties(app: &mut ThzipApp, ctx: &egui::Context) {
     let yes = app.tr.t(TextKey::PropYes);
     let no = app.tr.t(TextKey::PropNo);
     let copy = app.tr.t(TextKey::CopyInfo);
+    let reveal = app.tr.t(TextKey::OpenInExplorer);
+    let archive_path = app.archive_path.clone();
 
     let path = app
         .archive_path
@@ -111,9 +113,21 @@ fn properties(app: &mut ThzipApp, ctx: &egui::Context) {
                     }
                 });
             ui.add_space(10.0);
-            if ui.button(copy).clicked() {
-                ui.ctx().copy_text(info.clone());
-            }
+            ui.horizontal(|ui| {
+                if ui.button(copy).clicked() {
+                    ui.ctx().copy_text(info.clone());
+                }
+                ui.add_enabled_ui(archive_path.is_some(), |ui| {
+                    if ui.button(reveal).clicked()
+                        && let Some(path) = &archive_path
+                    {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg("/select,")
+                            .arg(path)
+                            .spawn();
+                    }
+                });
+            });
         });
     if !open {
         app.show_properties = false;

@@ -148,8 +148,13 @@ pub fn tab_bar(app: &mut ThzipApp, root: &mut egui::Ui) {
             for index in 0..app.tab_count() {
                 let title = app.tab_title(index);
                 let active = index == app.active_tab_index();
-                if ui.selectable_label(active, title).clicked() {
+                let tab_response = ui.selectable_label(active, title);
+                if tab_response.clicked() {
                     switch = Some(index);
+                }
+                // 浏览器 / 编辑器通用习惯：中键关闭标签页。
+                if tab_response.middle_clicked() {
+                    close = Some(index);
                 }
                 if ui.small_button("×").on_hover_text(&close_tab).clicked() {
                     close = Some(index);

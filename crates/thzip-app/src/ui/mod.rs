@@ -148,8 +148,13 @@ pub fn tab_bar(app: &mut ThzipApp, root: &mut egui::Ui) {
             for index in 0..app.tab_count() {
                 let title = app.tab_title(index);
                 let active = index == app.active_tab_index();
-                if ui.selectable_label(active, title).clicked() {
+                let tab_response = ui.selectable_label(active, title);
+                if tab_response.clicked() {
                     switch = Some(index);
+                }
+                // 浏览器 / 编辑器通用习惯：中键关闭标签页。
+                if tab_response.middle_clicked() {
+                    close = Some(index);
                 }
                 if ui.small_button("×").on_hover_text(&close_tab).clicked() {
                     close = Some(index);
@@ -256,6 +261,43 @@ fn archive_actions(ui: &mut egui::Ui, app: &mut ThzipApp) {
         app.open_archive_dialog();
     }
 
+    // 最近打开：与 7-Zip / Bandizip 一样紧挨着“打开”，空列表时不占位置。
+    if !app.recent_archives.is_empty() {
+        let label = app.tr.t(TextKey::RecentArchives);
+        let clear = app.tr.t(TextKey::ClearRecent);
+        let palette = app.themes.palette();
+        let mut picked = None;
+        let menu = ui.menu_button("▾", |ui| {
+            ui.set_min_width(260.0);
+            ui.label(
+                egui::RichText::new(&label)
+                    .size(11.0)
+                    .color(palette.text_sub),
+            );
+            ui.separator();
+            for path in &app.recent_archives {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                let response = ui.add(egui::Button::new(name).frame(false));
+                if response.on_hover_text(path.display().to_string()).clicked() {
+                    picked = Some(path.clone());
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button(clear).clicked() {
+                app.clear_recent();
+                ui.close();
+            }
+        });
+        menu.response.on_hover_text(label);
+        if let Some(path) = picked {
+            app.open_path(path, None);
+        }
+    }
+
     let has_archive = app.reader.is_some();
     ui.add_enabled_ui(has_archive, |ui| {
         let extract = app.tr.t(TextKey::Extract);
@@ -329,9 +371,18 @@ pub fn status_bar(app: &mut ThzipApp, root: &mut egui::Ui) {
                     .tf(TextKey::SelectedOne, &[("name", entry.display.as_ref())])
             })
             .unwrap_or_default(),
-        count => app
-            .tr
-            .tf(TextKey::SelectedMany, &[("count", &count.to_string())]),
+        count => {
+            let size: u64 = app
+                .selected
+                .iter()
+                .filter_map(|&index| app.entries.get(index))
+                .map(|entry| entry.size)
+                .sum();
+            app.tr.tf(
+                TextKey::SelectedStats,
+                &[("count", &count.to_string()), ("size", &format_bytes(size))],
+            )
+        }
     };
     let suffix = app.tr.tf(
         TextKey::StatusSuffix,

@@ -15,7 +15,123 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
     precheck(app, ctx);
     pack_dialog(app, ctx);
     relocate_dialog(app, ctx);
+    properties(app, ctx);
     preview_window(app, ctx);
+}
+
+/// 归档属性：格式、条目、大小、加密、固实、注释。
+///
+/// 全部来自已经打开的内存快照，不再读盘；打开大包时也不会卡。
+fn properties(app: &mut ThzipApp, ctx: &egui::Context) {
+    if !app.show_properties {
+        return;
+    }
+    let palette = app.themes.palette();
+    let title = app.tr.t(TextKey::Properties);
+    let path_label = app.tr.t(TextKey::PropPath);
+    let format_label = app.tr.t(TextKey::PropFormat);
+    let entries_label = app.tr.t(TextKey::ArchiveEntries);
+    let total_label = app.tr.t(TextKey::TotalSize);
+    let packed_label = app.tr.t(TextKey::PropPackedSize);
+    let ratio_label = app.tr.t(TextKey::PropRatio);
+    let encrypted_label = app.tr.t(TextKey::PropEncrypted);
+    let solid_label = app.tr.t(TextKey::PropSolid);
+    let comment_label = app.tr.t(TextKey::Comment);
+    let yes = app.tr.t(TextKey::PropYes);
+    let no = app.tr.t(TextKey::PropNo);
+    let copy = app.tr.t(TextKey::CopyInfo);
+    let reveal = app.tr.t(TextKey::OpenInExplorer);
+    let archive_path = app.archive_path.clone();
+
+    let path = app
+        .archive_path
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "—".to_owned());
+    let format = app
+        .archive_kind
+        .map(|kind| kind.label().to_owned())
+        .unwrap_or_else(|| "—".to_owned());
+    let entries = app.entries.len().to_string();
+    let total: u64 = app.entries.iter().map(|entry| entry.size).sum();
+    let packed: Option<u64> = app.entries.iter().map(|entry| entry.packed).sum();
+    let ratio = packed
+        .filter(|packed| *packed > 0)
+        .map(|packed| format!("{:.1}x", total as f64 / packed as f64))
+        .unwrap_or_else(|| "—".to_owned());
+    let encrypted = if app.entries.iter().any(|entry| entry.encrypted) {
+        yes.clone()
+    } else {
+        no.clone()
+    };
+    // 固实标记只在 reader 里，锁一下取完即放。
+    let solid = app
+        .reader
+        .as_ref()
+        .and_then(|reader| reader.lock().ok())
+        .map(|reader| reader.is_solid())
+        .unwrap_or(false);
+    let solid = if solid { yes.clone() } else { no.clone() };
+    let comment = app.comment.clone();
+
+    let total_text = format_bytes(total);
+    let packed_text = packed.map(format_bytes).unwrap_or_else(|| "—".to_owned());
+
+    let mut rows: Vec<(&str, String)> = vec![
+        (&path_label, path),
+        (&format_label, format),
+        (&entries_label, entries),
+        (&total_label, total_text),
+        (&packed_label, packed_text),
+        (&ratio_label, ratio),
+        (&encrypted_label, encrypted),
+        (&solid_label, solid),
+    ];
+    if let Some(comment) = &comment {
+        rows.push((&comment_label, comment.clone()));
+    }
+    let info = rows
+        .iter()
+        .map(|(label, value)| format!("{label}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\r\n");
+
+    let mut open = true;
+    egui::Window::new(title)
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            egui::Grid::new("archive_properties_grid")
+                .num_columns(2)
+                .spacing([24.0, 6.0])
+                .show(ui, |ui| {
+                    for (label, value) in &rows {
+                        ui.label(egui::RichText::new(*label).color(palette.text_sub));
+                        ui.add(egui::Label::new(value).wrap());
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(copy).clicked() {
+                    ui.ctx().copy_text(info.clone());
+                }
+                ui.add_enabled_ui(archive_path.is_some(), |ui| {
+                    if ui.button(reveal).clicked()
+                        && let Some(path) = &archive_path
+                    {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg("/select,")
+                            .arg(path)
+                            .spawn();
+                    }
+                });
+            });
+        });
+    if !open {
+        app.show_properties = false;
+    }
 }
 
 fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {

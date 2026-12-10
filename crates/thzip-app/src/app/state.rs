@@ -62,6 +62,8 @@ pub struct ArchiveTab {
     pub reader: Option<SharedReader>,
     pub entries: Vec<ArchiveEntry>,
     pub search: String,
+    /// 归档内当前浏览目录（不带尾分隔符）；空串是根。
+    pub archive_dir: String,
     pub selected: std::collections::BTreeSet<usize>,
     pub last_selected: Option<usize>,
     pub comment: Option<String>,
@@ -116,6 +118,8 @@ pub struct TaskView {
     pub phase: TaskPhase,
     pub progress: f32,
     pub speed: String,
+    /// 预计剩余时间（`~m:ss`）；总大小未知或速度为 0 时为空。
+    pub eta: Option<String>,
     pub written: u64,
     pub total: u64,
     pub detail: Option<String>,

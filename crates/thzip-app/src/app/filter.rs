@@ -3,10 +3,13 @@ use super::*;
 impl ThzipApp {
     pub fn filtered_entries(&self) -> Vec<usize> {
         let needle = self.search.trim().to_lowercase();
+        // 搜索时在当前文件夹内递归匹配；不搜索时只列当前文件夹的直接子项。
+        let recursive = !needle.is_empty();
         let mut rows: Vec<usize> = self
             .entries
             .iter()
             .enumerate()
+            .filter(|(_, entry)| folder_matches(&entry.display, &self.archive_dir, recursive))
             .filter(|(_, entry)| search_matches(&needle, &entry.display))
             // "只看异常项"要跟搜索结果叠加：先按名字筛，再按结果筛。
             .filter(|(_, entry)| !self.only_anomalies || self.outcomes.is_anomaly(entry.id))
@@ -42,6 +45,204 @@ impl ThzipApp {
             self.selected.insert(index);
         }
     }
+
+    /// 把选中条目名复制到剪贴板（多选一行一个），Ctrl+C 与右键菜单共用。
+    pub fn copy_selected_names(&mut self, ctx: &egui::Context) {
+        let names: Vec<&str> = self
+            .selected
+            .iter()
+            .filter_map(|&index| self.entries.get(index))
+            .map(|entry| entry.display.as_ref())
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        ctx.copy_text(names.join("\r\n"));
+        self.status = self.tr.tf(
+            TextKey::CopiedToClipboard,
+            &[("count", &names.len().to_string())],
+        );
+    }
+}
+
+/// 行点击携带的修饰键语义，与资源管理器一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowClick {
+    /// 普通单击：只选中这一行。
+    Plain,
+    /// Ctrl 单击：切换这一行的选中状态。
+    Toggle,
+    /// Shift 单击：从锚点到这一行连选。
+    Range,
+}
+
+/// 在可见行上应用一次点击。
+///
+/// `rows` 是当前过滤/排序后的可见条目下标；连选必须按**可见顺序**取区间，
+/// 不能按条目在归档里的原始下标，否则筛选后会出现“选了一段不相干的行”。
+pub(crate) fn select_row(
+    selected: &mut BTreeSet<usize>,
+    anchor: &mut Option<usize>,
+    rows: &[usize],
+    index: usize,
+    click: RowClick,
+) {
+    match click {
+        RowClick::Plain => {
+            selected.clear();
+            selected.insert(index);
+            *anchor = Some(index);
+        }
+        RowClick::Toggle => {
+            if !selected.remove(&index) {
+                selected.insert(index);
+            }
+            *anchor = Some(index);
+        }
+        RowClick::Range => {
+            let range = (*anchor).and_then(|anchor| {
+                let from = rows.iter().position(|&row| row == anchor)?;
+                let to = rows.iter().position(|&row| row == index)?;
+                Some((from.min(to), from.max(to)))
+            });
+            let Some((from, to)) = range else {
+                // 锚点不在当前视图里（刚切换过筛选）：退化成普通单击。
+                selected.clear();
+                selected.insert(index);
+                *anchor = Some(index);
+                return;
+            };
+            selected.clear();
+            selected.extend(rows[from..=to].iter().copied());
+        }
+    }
+}
+
+/// 键盘在列表里的移动方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowMove {
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+/// 一页移动多少行；与常见文件管理器一致，够用且不依赖窗口高度。
+const PAGE_ROWS: usize = 10;
+
+impl RowMove {
+    fn target(self, current: Option<usize>, len: usize) -> usize {
+        debug_assert!(len > 0);
+        let last = len - 1;
+        match self {
+            Self::Home => 0,
+            Self::End => last,
+            Self::Up => current.map(|pos| pos.saturating_sub(1)).unwrap_or(last),
+            Self::Down => current.map(|pos| (pos + 1).min(last)).unwrap_or(0),
+            Self::PageUp => current
+                .map(|pos| pos.saturating_sub(PAGE_ROWS))
+                .unwrap_or(0),
+            Self::PageDown => current
+                .map(|pos| (pos + PAGE_ROWS).min(last))
+                .unwrap_or(last),
+        }
+    }
+}
+
+/// 键盘移动光标并更新选择。返回目标在可见行中的位置，供列表滚动使用。
+///
+/// `extend` 对应按住 Shift：锚点固定，移动的是选中区间的**活动端**，
+/// 所以 Shift+↓ 扩选、Shift+↑ 收缩，与资源管理器的手感一致。
+pub(crate) fn move_selection(
+    selected: &mut BTreeSet<usize>,
+    anchor: &mut Option<usize>,
+    rows: &[usize],
+    step: RowMove,
+    extend: bool,
+) -> Option<usize> {
+    if rows.is_empty() {
+        return None;
+    }
+    let anchor_pos = (*anchor).and_then(|anchor| rows.iter().position(|&row| row == anchor));
+
+    // 连选时活动端在锚点的另一侧：锚点在上就动下端，反之动上端。
+    let target = match (extend, anchor_pos) {
+        (true, Some(anchor_pos)) => {
+            let positions: Vec<usize> = selected
+                .iter()
+                .filter_map(|&entry| rows.iter().position(|&visible| visible == entry))
+                .collect();
+            let active = match (positions.iter().min(), positions.iter().max()) {
+                (Some(&min), Some(&max)) if anchor_pos == min => max,
+                (Some(&min), Some(&max)) if anchor_pos == max => min,
+                _ => anchor_pos,
+            };
+            let last = rows.len() - 1;
+            match step {
+                RowMove::Home => 0,
+                RowMove::End => last,
+                RowMove::Up => active.saturating_sub(1),
+                RowMove::Down => (active + 1).min(last),
+                RowMove::PageUp => active.saturating_sub(PAGE_ROWS),
+                RowMove::PageDown => (active + PAGE_ROWS).min(last),
+            }
+        }
+        _ => step.target(anchor_pos, rows.len()),
+    };
+    let index = rows[target];
+
+    if let (true, Some(anchor_pos)) = (extend, anchor_pos) {
+        selected.clear();
+        let (low, high) = if anchor_pos <= target {
+            (anchor_pos, target)
+        } else {
+            (target, anchor_pos)
+        };
+        selected.extend(rows[low..=high].iter().copied());
+        return Some(target);
+    }
+
+    selected.clear();
+    selected.insert(index);
+    *anchor = Some(index);
+    Some(target)
+}
+
+/// 条目是否属于当前浏览的文件夹。
+///
+/// `dir` 是不带尾分隔符的归档内路径（空串 = 根）。不搜索时只算直接子项，
+/// 搜索时递归整棵子树；目录自身的条目不会被当成自己的子项。
+pub(crate) fn folder_matches(name: &str, dir: &str, recursive: bool) -> bool {
+    if dir.is_empty() {
+        return true;
+    }
+    let name = name.trim_end_matches(['/', '\\']);
+    let Some(rest) = name.strip_prefix(dir) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')) else {
+        return false;
+    };
+    if rest.is_empty() {
+        return false;
+    }
+    recursive || !rest.contains(['/', '\\'])
+}
+
+/// 把归档内路径拆成面包屑：(显示名, 截至该级的完整前缀)。
+pub(crate) fn breadcrumbs(dir: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut prefix = String::new();
+    for part in dir.split(['/', '\\']).filter(|part| !part.is_empty()) {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        out.push((part.to_owned(), prefix.clone()));
+    }
+    out
 }
 
 /// 自然排序：`file2` 排在 `file10` 前；数字段按数值比较。

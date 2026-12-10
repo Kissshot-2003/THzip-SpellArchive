@@ -1,6 +1,6 @@
 use super::{
-    RelocateError, RelocateInput, RelocateMode, build_relocate, natural_cmp, search_matches,
-    wildcard_match,
+    RelocateError, RelocateInput, RelocateMode, RowClick, RowMove, breadcrumbs, build_relocate,
+    folder_matches, move_selection, natural_cmp, search_matches, select_row, wildcard_match,
 };
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -33,6 +33,127 @@ fn supports_regex_search() {
     // 非法正则退回子串匹配。
     assert!(search_matches("re:[", "["));
     assert!(search_matches("", "anything"));
+}
+
+#[test]
+fn folder_view_lists_direct_children_and_recurses_on_search() {
+    // 根目录：什么都算。
+    assert!(folder_matches("docs/note1.txt", "", false));
+    // 直接子项。
+    assert!(folder_matches("docs/note1.txt", "docs", false));
+    assert!(!folder_matches("docs/", "docs", false), "目录自身不算子项");
+    // 深层条目只在搜索（递归）时出现。
+    assert!(!folder_matches("docs/sub/deep.txt", "docs", false));
+    assert!(folder_matches("docs/sub/deep.txt", "docs", true));
+    // 前缀必须落在分隔符上，docs2 不是 docs 的子项。
+    assert!(!folder_matches("docs2/a.txt", "docs", false));
+    // 反斜杠路径同样识别。
+    assert!(folder_matches("docs\\note.txt", "docs", false));
+    assert!(!folder_matches("docs\\sub\\deep.txt", "docs", false));
+}
+
+#[test]
+fn breadcrumbs_split_archive_paths() {
+    assert!(breadcrumbs("").is_empty());
+    assert_eq!(
+        breadcrumbs("docs/sub"),
+        vec![
+            ("docs".to_owned(), "docs".to_owned()),
+            ("sub".to_owned(), "docs/sub".to_owned()),
+        ]
+    );
+    assert_eq!(
+        breadcrumbs("/docs\\sub/"),
+        vec![
+            ("docs".to_owned(), "docs".to_owned()),
+            ("sub".to_owned(), "docs/sub".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn formats_task_eta_compactly() {
+    use super::format_eta;
+    assert_eq!(format_eta(3.4), "~0:03");
+    assert_eq!(format_eta(65.0), "~1:05");
+    assert_eq!(format_eta(3725.0), "~1:02:05");
+}
+
+#[test]
+fn clicks_follow_standard_file_manager_selection() {
+    // 可见顺序与条目下标故意不同：连选必须按前者。
+    let rows = [5, 2, 9, 1];
+    let mut selected = BTreeSet::new();
+    let mut anchor = None;
+
+    select_row(&mut selected, &mut anchor, &rows, 2, RowClick::Plain);
+    assert_eq!(selected, BTreeSet::from([2]));
+    assert_eq!(anchor, Some(2));
+
+    select_row(&mut selected, &mut anchor, &rows, 9, RowClick::Toggle);
+    assert_eq!(selected, BTreeSet::from([2, 9]));
+    assert_eq!(anchor, Some(9));
+
+    // 9 在可见顺序里是第 3 行、1 是第 4 行，区间应为 {9, 1}。
+    select_row(&mut selected, &mut anchor, &rows, 1, RowClick::Range);
+    assert_eq!(selected, BTreeSet::from([9, 1]));
+
+    // Ctrl 再点一次取消选中。
+    select_row(&mut selected, &mut anchor, &rows, 9, RowClick::Toggle);
+    assert_eq!(selected, BTreeSet::from([1]));
+}
+
+#[test]
+fn shift_click_without_anchor_falls_back_to_single() {
+    let rows = [5, 2, 9];
+    let mut selected = BTreeSet::from([2]);
+    let mut anchor = None;
+    select_row(&mut selected, &mut anchor, &rows, 9, RowClick::Range);
+    assert_eq!(selected, BTreeSet::from([9]));
+    assert_eq!(anchor, Some(9));
+}
+
+#[test]
+fn keyboard_navigation_moves_and_extends_selection() {
+    let rows = [5, 2, 9, 1];
+    let mut selected = BTreeSet::new();
+    let mut anchor = None;
+
+    assert_eq!(
+        move_selection(&mut selected, &mut anchor, &rows, RowMove::Down, false),
+        Some(0)
+    );
+    assert_eq!(selected, BTreeSet::from([5]));
+    assert_eq!(anchor, Some(5));
+
+    move_selection(&mut selected, &mut anchor, &rows, RowMove::Down, false);
+    assert_eq!(selected, BTreeSet::from([2]));
+
+    // Shift+Down 两次：从锚点 2 扩到 1；Shift+Up 再收回。
+    move_selection(&mut selected, &mut anchor, &rows, RowMove::Down, true);
+    move_selection(&mut selected, &mut anchor, &rows, RowMove::Down, true);
+    assert_eq!(selected, BTreeSet::from([2, 9, 1]));
+    assert_eq!(anchor, Some(2), "连选不应移动锚点");
+    move_selection(&mut selected, &mut anchor, &rows, RowMove::Up, true);
+    assert_eq!(selected, BTreeSet::from([2, 9]));
+
+    move_selection(&mut selected, &mut anchor, &rows, RowMove::End, false);
+    assert_eq!(selected, BTreeSet::from([1]));
+    move_selection(&mut selected, &mut anchor, &rows, RowMove::Home, false);
+    assert_eq!(selected, BTreeSet::from([5]));
+    move_selection(&mut selected, &mut anchor, &rows, RowMove::PageDown, false);
+    assert_eq!(selected, BTreeSet::from([1]));
+}
+
+#[test]
+fn keyboard_navigation_on_empty_view_is_a_noop() {
+    let mut selected = BTreeSet::new();
+    let mut anchor = None;
+    assert_eq!(
+        move_selection(&mut selected, &mut anchor, &[], RowMove::Down, false),
+        None
+    );
+    assert!(selected.is_empty());
 }
 
 fn entry(id: u32, name: &str, is_dir: bool) -> ArchiveEntry {

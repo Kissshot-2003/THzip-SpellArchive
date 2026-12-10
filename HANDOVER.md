@@ -3,7 +3,9 @@
 > 面向接手的开发者。读完这份文档应能：在当前机器跑起来、验证核心功能、看懂分层与数据流、
 > 知道哪些已实现、哪些是占位、按路线继续开发。
 >
-> 最后更新：2026-11-26（本次：0.2.2 收口——文件名编码打分判定与 `--name-encoding`
+> 最后更新：2026-12-10（本次：归档表标准多选与键盘导航、条目右键菜单、
+> 归档内文件夹面包屑导航、最近打开列表、归档属性窗口、文件浏览器路径编辑、
+> 任务 ETA、用 EntryId 取代表格下标定位条目；此前 2026-11-26：0.2.2 收口——文件名编码打分判定与 `--name-encoding`
 > 强制入口、分卷缺卷预检与 `--volume-first-index`、CLI `--password-file` 与同目录
 > 密码约定、`checksum` / `verify` 子命令、主题 `homepage` 字段与 README 致谢区、
 > 日语界面、7z 默认级别降为 3；随后修掉 `0x7075` 坏 CRC 被当成「UTF-8 / 置信 100」
@@ -40,7 +42,7 @@
 - **能做什么**：zip / 7z / tar 家族读写、RAR 读取；多标签页；zip 多方法读写（读写 Deflate64/BZip2/Zstd/PPMd/LZMA 中的大部分，见 4.1）；
   单文件流读取；AES-256；固实 7z；分卷 7z；后台预检；冲突跳过/覆盖/改名/自动编号；
   多选/排序（排序持久化）；删除/重命名/移动/批量改名/正则改名条目；创建/追加；密码；后台主题包导入；主题懒加载；托盘、右键菜单、单实例、设置持久化。
-- **怎么跑**：`cargo test --workspace`（235）；`cargo clippy --workspace --all-targets -- -D warnings`；
+- **怎么跑**：`cargo test --workspace`（243）；`cargo clippy --workspace --all-targets -- -D warnings`；
   `cargo run -p thzip-app`；release 打包用 `scripts/package.ps1`。
 - **分层红线**：`thzip-core` 零 UI 依赖；所有写盘走 `safety`；UI 只通过 Reader/Writer 和 `TaskEvent`。
 - **当前风险**：RAR 只读（UnRAR 许可限制）；exe 未签名；7z 固实包无压缩字节级进度（上游库未暴露回调）。
@@ -60,7 +62,7 @@
 THzip-SpellArchive 是一个 Windows 桌面归档管理器，东方 Project 同人主题只是皮肤。
 当前 **zip / 7z / tar 家族可读写，RAR 可读，单文件流可读**；GUI 覆盖打开、后台预检、解压、测试、取消、
 冲突跳过/覆盖/改名/自动编号、创建/追加、zip 多压缩方法与注释、7z 级别/字典、密码、后台主题包导入/导出、主题懒加载、
-多标签页、主题粒子、多选与表头排序（持久化）、删除选中条目、重命名/移动/批量改名模板/正则改名（目录自动带上子项）、设置持久化（含便携模式）、双击预览、拖拽打开与悬停提示、单实例转交、
+多标签页、主题粒子、多选与表头排序（持久化，单击 / Ctrl / Shift 标准语义 + 键盘导航）、归档内文件夹面包屑导航、条目右键菜单、最近打开列表、归档属性窗口、删除选中条目、重命名/移动/批量改名模板/正则改名（目录自动带上子项）、设置持久化（含便携模式）、双击预览、拖拽打开与悬停提示、单实例转交、
 关闭到托盘、本地化托盘菜单、中英文全量界面（对话框/状态栏/任务/右键菜单）、内嵌 CJK 字体、右键菜单自检、主题热重载、日志/崩溃落盘。
 
 ### 1.2 能力矩阵
@@ -103,7 +105,7 @@ THzip-SpellArchive 是一个 Windows 桌面归档管理器，东方 Project 同�
 ```powershell
 cd <仓库根目录>   # 含 Cargo.toml 的那一层
 
-cargo test --workspace                 # 235 个测试
+cargo test --workspace                 # 243 个测试
 cargo clippy --workspace --all-targets -- -D warnings
 
 # 差分测试：先安装固定版 7-Zip，再指向其 exe
@@ -158,7 +160,7 @@ tar 家族忽略。
 9. 归档表点“全选”后解压只处理选中项；点表头可切换排序（名称使用自然序）。
 10. 解压到已有文件时，四种冲突策略（跳过/覆盖/改名/自动编号）行为正确。
 11. 解压出的文件修改时间应等于归档内记录时间。
-12. `cargo test --workspace` 235 通过；clippy 无告警。
+12. `cargo test --workspace` 243 通过；clippy 无告警。
 
 ---
 
@@ -224,7 +226,7 @@ spell_archive/
 | `app/pack.rs` | 打包对话框、模板应用/保存/删除、输出格式识别 |
 | `app/relocate.rs` | 重命名/移动/批量模板/正则改名、失败摘要 |
 | `app/tests.rs` | 排序、搜索与改名单元测试 |
-| `prefs.rs` | schema 5 配置（含排序键、窗口大小、打包模板）、handoff、日志路径 |
+| `prefs.rs` | schema 7 配置（含排序键、窗口大小与位置、列宽、最近打开、打包模板）、handoff、日志路径 |
 | `logging.rs` | 文本日志 + panic hook，5 MiB 轮转 |
 | `i18n/mod.rs` | zh-CN / en-US 全量文案 + 主题覆盖 + 标准术语开关 + `{name}` 占位符格式化 + 完整性测试 |
 | `i18n/errors.rs` | `FailReason` 的中文/英文翻译；密码相关标记 |
@@ -244,7 +246,7 @@ main
  └─ run_native（首实例）
      └─ ThzipApp::new
          ├─ install_cjk_fonts          # simhei.ttf → Deng.ttf
-         ├─ Prefs::load()              # %APPDATA%\THzip-SpellArchive\prefs.toml（schema 5）
+         ├─ Prefs::load()              # %APPDATA%\THzip-SpellArchive\prefs.toml（schema 7）
          ├─ ThemeStore::load()         # 扫描主题 + 解析纹理路径（不解码）
          ├─ 按 prefs.theme 选中主题
          ├─ themes.ensure_loaded(ctx)  # 只解码当前主题的 PNG
@@ -575,7 +577,11 @@ pub enum TaskOp {
 列宽：名称 280（可裁切）、大小 84、压缩后 84、比率 60、方法 72、修改时间 110、标记 remainder。
 
 - 表头按钮可排序（名称/大小/压缩后/比率/方法/时间），再点一次反向；名称使用自然序。
-- 选中集合是 `BTreeSet<usize>`：单击单选、Ctrl 切换、Shift 连选；“全选/清空”作用于当前搜索结果。
+- 选中集合是 `BTreeSet<usize>`：单击单选、Ctrl 切换、Shift 从锚点按**可见顺序**连选；
+  ↑ / ↓ / Home / End / PageUp / PageDown 移动光标，按住 Shift 扩展或收缩，
+  Enter 预览，Ctrl+C 复制名称；“全选/清空”作用于当前搜索结果（含当前文件夹过滤）。
+- 行级交互挂在 `TableRow::response()` 上（表开启 `Sense::click`），右键菜单在闭包里只记录动作，
+  表格循环结束后统一执行，避免在借用 `entries` 时改 `app`。
 - 解压时若选中集合非空，只解压这些条目；否则解压全部。
 - “删除选中”会重写归档（zip/7z/tar 家族，未加密），完成后自动重新打开。
 - “重命名…”只处理单个条目，输入完整归档内路径；“移动…”把全部选中条目移到输入的文件夹（空 = 根目录）。
@@ -633,13 +639,17 @@ UV 与目标矩形必须同时按比例裁剪；只裁 UV 会把左侧比例拉�
   带 `unins000.exe` / `unins000.dat` 的 Inno 安装版不算便携，继续用 `%APPDATA%`。
 - 改名迁移：新路径不存在时读取旧 `%APPDATA%\SpellArchive\prefs.toml`，解析后立即写入新路径；
   旧文件保留不删除，便于回退。
-- 当前 schema 5；字段：`theme`、`locale`、`prefer_standard`、`show_hint`、`close_to_tray`、
-  `last_dir`、`sort_key`、`sort_asc`、`window_size`、`pack_templates`。
+- 当前 schema 7；字段：`theme`、`locale`、`prefer_standard`、`show_hint`、`close_to_tray`、
+  `last_dir`、`sort_key`、`sort_asc`、`window_size`、`window_pos`、`column_widths`、
+  `pack_templates`、`limits`、`reduce_motion`、`high_contrast`、`only_anomalies`、
+  `remember_password`、`recent_archives`。
 - schema 1–4 读取时自动升级到 5（缺失字段由 serde default 补齐）。
 - `pack_templates` 只保存格式 / 压缩参数，**绝不保存密码**。
 - `window_size` 在启动时作为 `NativeOptions.inner_size` 恢复；只存尺寸不存位置，避免换显示器后
   窗口跑出屏幕。拖动窗口后 400ms 防抖写盘。
 - 变更后 400ms 防抖，用 `AtomicFile` 写入；表头排序切换也会触发保存。
+- 最近打开列表最多 10 条（最新在前），只在打开成功后写入；菜单里可一键清空。
+  空状态页额外展示前 5 条。它只是导航入口，不会自动打开任何文件。
 - 语言切换必须同时改 `app.locale` 和 `app.tr.locale`（曾因只改前者导致界面语言不变），
   并调用 `rebuild_tray` 重建托盘菜单、重置状态栏文案；若右键菜单已安装，按新语言重新注册。
 
@@ -743,6 +753,13 @@ UV 与目标矩形必须同时按比例裁剪；只裁 UV 会把左侧比例拉�
 | Ctrl+P | 打包 / 创建归档 |
 | Ctrl+T | 完整性测试 |
 | Ctrl+F | 聚焦搜索框 |
+| Ctrl+K | 命令面板 |
+| Ctrl+C | 复制选中条目名到剪贴板 |
+| Ctrl+W | 关闭当前标签页 |
+| Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
+| ↑ / ↓ / Home / End / PageUp / PageDown | 列表光标移动；按住 Shift 连选 |
+| Enter | 预览光标或选中条目 |
+| Esc | 先清搜索，再清选择 |
 | Ctrl+A | 全选当前搜索结果 |
 | Delete | 删除选中条目（确认后重写） |
 | F2 | 重命名单个选中条目 |
@@ -811,14 +828,14 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-当前共 **235** 个测试（core 161 + app 68 + cli 6）。
+当前共 **243** 个测试（core 161 + app 76 + cli 6）。
 
 ### 9.2 测试分布
 
 | 位置 | 数量 | 覆盖 |
 |---|---|---:|---|
 | `thzip-core` 单元测试 | 71 | path_sanitize、display_guard、bomb、atomic_fs（含直写模式 3 项）、TempDir（含陈旧临时文件清扫）、mtime、本地墙钟 ↔ UTC 互转、worker、plan（含改名/自动编号/空间预检/套娃/FAT32）、limits（9 字段往返与预设）、name_codec、volume（缺卷/顺序）、sevenz、stream、RAR 时间/符号链接/临时文件中转、重写删除/改名/移动/重名拒绝 |
-| `thzip-app` 单元测试 | 68 | theme loader 5（含 SVG、ResKey 唯一性/往返、仓库主题资源 key 与文件自检）、prefs 解析/排序/窗口大小/迁移 5、自然排序 1、通配/正则搜索 2、日志格式/结构化字段/引号转义 3、启动参数解析 3、i18n 完整性/占位符/伪本地化/漏翻检测 5、重命名/移动/批量模板映射 4、正则改名 3、错误翻译/密码标记 3、警告/冲突翻译 2、**egui_kittest 无头冒烟 3**（数值越界、连续多帧、窄容器长文本）、**主题清单 proptest 2**（解析不 panic、资源路径不越界） |
+| `thzip-app` 单元测试 | 76 | theme loader 5（含 SVG、ResKey 唯一性/往返、仓库主题资源 key 与文件自检）、prefs 解析/排序/窗口大小/最近打开/迁移 6、自然排序 1、通配/正则搜索 2、行选择语义 4（单击/Ctrl/Shift、锚点、可见顺序、空视图）、文件夹过滤与面包屑 2、ETA 格式化 1、日志格式/结构化字段/引号转义 3、启动参数解析 3、i18n 完整性/占位符/伪本地化/漏翻检测 5、重命名/移动/批量模板映射 4、正则改名 3、错误翻译/密码标记 3、警告/冲突翻译 2、**egui_kittest 无头冒烟 3**（数值越界、连续多帧、窄容器长文本）、**主题清单 proptest 2**（解析不 panic、资源路径不越界） |
 | `thzip-cli` 单元测试 | 1 | JSON 转义 |
 | `thzip-cli/tests/cli.rs` | 5 | CLI `--json` 打包/列出/测试/解压往返、注释、7z 分卷创建与回读、版本号 |
 | `tests/zip_backend.rs` | 13 | zip 往返、穿越、绝对路径、大小写冲突、Skip/Overwrite、条目上限、CRC、BZip2/Zstd/PPMd 往返、LZMA/Deflate64/XZ fixtures、mtime、压缩比预检 |
@@ -971,7 +988,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 接手当天逐条勾：
 
 - [ ] 读 README、本文件、`docs/theme_spec.md`、设计文档 v2.1
-- [ ] `cargo test --workspace`（235 通过）
+- [ ] `cargo test --workspace`（243 通过）
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo run -p thzip-app` 能开，5 个主题可切换
 - [ ] 打开 zip / 7z / rar / tar.gz / 单文件 gz，条目真实显示

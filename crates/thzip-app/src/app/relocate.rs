@@ -309,7 +309,7 @@ pub(crate) fn build_relocate(
 
     let mut result: Vec<(u32, String)> = rename
         .into_iter()
-        .map(|(index, name)| (index as u32, name))
+        .map(|(index, name)| (entries[index].id, name))
         .collect();
     result.sort_by_key(|(id, _)| *id);
     Ok(result)

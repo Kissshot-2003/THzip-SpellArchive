@@ -4,36 +4,70 @@ use std::path::PathBuf;
 use thzip_core::secret::SecretString;
 
 /// 加密后的密码文件与 prefs.toml 同目录，方便便携模式一起搬走（但换机后解不开）。
-const FILE_NAME: &str = "remembered-password.bin";
+const FILE_NAME: &str = "remembered-passwords.bin";
+
+/// 最多记住的密码数量：再多也分不清是哪个包用的。
+pub const MAX_REMEMBERED: usize = 8;
+
+/// 多个密码在明文里用 NUL 分隔；密码本身不可能含 NUL。
+const SEPARATOR: char = '\0';
 
 fn store_path() -> Option<PathBuf> {
     crate::prefs::config_path().map(|path| path.with_file_name(FILE_NAME))
 }
 
-/// 覆盖写入最近一次密码。DPAPI 的密钥由 Windows 按"本机 + 本用户"派生，
-/// 因此文件本身泄露也无法在别的账户或机器上解密。
-pub fn save(secret: &SecretString) -> io::Result<()> {
+/// 读取全部已记住的密码（最新的在前）。
+///
+/// 文件不存在、被别的账户创建或 DPAPI 拒绝时一律返回空，
+/// 调用方退回手动输入，不需要区分具体原因。
+pub fn load_all() -> Vec<SecretString> {
+    let Some(path) = store_path() else {
+        return Vec::new();
+    };
+    let Ok(blob) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(mut plain) = unprotect(&blob) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&plain).into_owned();
+    // 中间字节缓冲不再需要，立即清零：解密结果只保留在 SecretString 里。
+    plain.fill(0);
+    text.split(SEPARATOR)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| SecretString::new(entry.to_owned()))
+        .collect()
+}
+
+/// 记住一个密码：去重后放到最前，超过上限丢最旧的。
+pub fn remember(secret: &SecretString) -> io::Result<()> {
+    let mut all = load_all();
+    push_recent(&mut all, secret.clone());
+    save_all(&all)
+}
+
+/// 纯逻辑：去重 + 置顶 + 截断，单独拆出来便于测试。
+fn push_recent(all: &mut Vec<SecretString>, secret: SecretString) {
+    all.retain(|saved| saved.expose() != secret.expose());
+    all.insert(0, secret);
+    all.truncate(MAX_REMEMBERED);
+}
+
+fn save_all(all: &[SecretString]) -> io::Result<()> {
     let path = store_path().ok_or_else(|| io::Error::other("找不到用户配置目录"))?;
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let blob = protect(secret.expose().as_bytes())?;
+    let joined = all
+        .iter()
+        .map(|secret| secret.expose())
+        .collect::<Vec<_>>()
+        .join("\0");
+    let blob = protect(joined.as_bytes())?;
     thzip_core::safety::write_atomic(&path, |file| {
         use std::io::Write;
         file.write_all(&blob)
     })
-}
-
-/// 读取并解密。文件不存在、被别的账户创建或 DPAPI 拒绝时一律返回 None，
-/// 调用方退回手动输入，不需要区分具体原因。
-pub fn load() -> Option<SecretString> {
-    let path = store_path()?;
-    let blob = std::fs::read(path).ok()?;
-    let mut plain = unprotect(&blob).ok()?;
-    let text = String::from_utf8(std::mem::take(&mut plain)).ok()?;
-    // 中间字节缓冲不再需要，立即清零：解密结果只保留在 SecretString 里。
-    plain.fill(0);
-    Some(SecretString::new(text))
 }
 
 pub fn clear() {
@@ -130,6 +164,26 @@ fn unprotect(_data: &[u8]) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{protect, unprotect};
+
+    #[test]
+    fn remembered_passwords_are_deduped_newest_first_and_capped() {
+        use super::SecretString;
+        let mut all = Vec::new();
+        for i in 0..super::MAX_REMEMBERED + 3 {
+            super::push_recent(&mut all, SecretString::new(format!("pw{i}")));
+        }
+        assert_eq!(all.len(), super::MAX_REMEMBERED);
+        assert_eq!(all[0].expose(), "pw10");
+
+        // 再记一个已存在的密码：不重复，只是置顶。
+        super::push_recent(&mut all, SecretString::new("pw5".to_owned()));
+        assert_eq!(all.len(), super::MAX_REMEMBERED);
+        assert_eq!(all[0].expose(), "pw5");
+        assert_eq!(
+            all.iter().filter(|secret| secret.expose() == "pw5").count(),
+            1
+        );
+    }
 
     #[test]
     #[cfg(windows)]

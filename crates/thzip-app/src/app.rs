@@ -87,6 +87,8 @@ pub struct ThzipApp {
     pending_rewrite: Option<(TaskId, PathBuf)>,
     /// 单条目提取任务：完成后按意图打开内层归档或交给默认程序。
     pending_entry: Option<PendingEntry>,
+    /// 最近一次「打开归档」任务及其路径：失败时用它定位密码框，而不是当前标签页。
+    pending_open: Option<(TaskId, PathBuf)>,
     /// 本次运行创建的嵌套提取临时目录；退出时清理，异常退出由启动清扫兜底。
     nested_temps: Vec<PathBuf>,
 
@@ -196,6 +198,7 @@ impl ThzipApp {
             startup: None,
             pending_rewrite: None,
             pending_entry: None,
+            pending_open: None,
             nested_temps: Vec::new(),
             runner: TaskRunner::new(2),
             tasks: Vec::new(),
@@ -870,7 +873,11 @@ impl ThzipApp {
     pub fn open_path(&mut self, path: PathBuf, password: Option<SecretString>) {
         let name = file_name(&path);
         self.status = self.tr.tf(TextKey::OpeningFile, &[("name", &name)]);
-        let handle = self.runner.submit(TaskOp::Open { path, password });
+        let handle = self.runner.submit(TaskOp::Open {
+            path: path.clone(),
+            password,
+        });
+        self.pending_open = Some((handle.id, path));
         let task_name = self.tr.tf(TextKey::TaskOpen, &[("name", &name)]);
         self.push_task(handle, task_name);
     }
@@ -1099,6 +1106,7 @@ impl ThzipApp {
                 entries,
                 reader,
             } => {
+                self.pending_open.take_if(|(id, _)| *id == task);
                 self.prepare_tab_for_open(&path);
                 let comment = reader.lock().ok().and_then(|reader| reader.comment());
                 self.archive_name = file_name(&path);
@@ -1150,6 +1158,7 @@ impl ThzipApp {
                     input: String::new(),
                     error: None,
                     prefilled: false,
+                    saved: Vec::new(),
                 });
             }
             TaskEvent::PhaseChanged { task, phase } => {
@@ -1435,14 +1444,21 @@ impl ThzipApp {
                     view.phase = TaskPhase::Failed;
                     view.detail = Some(text.clone());
                 }
+                // 失败的是最近提交的打开任务时，用它自己的路径。旧实现用当前标签页的
+                // archive_path，多标签下会去重试另一个包。
+                let failed_path = self
+                    .pending_open
+                    .take_if(|(id, _)| *id == task)
+                    .map(|(_, path)| path);
                 if error.is_password_related()
-                    && let Some(path) = self.archive_path.clone()
+                    && let Some(path) = failed_path.or_else(|| self.archive_path.clone())
                 {
                     self.pending_password = Some(PendingPassword {
                         path,
                         input: String::new(),
                         error: Some(text.clone()),
                         prefilled: false,
+                        saved: Vec::new(),
                     });
                 }
                 if let Some(path) = self

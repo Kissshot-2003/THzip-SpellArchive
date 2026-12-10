@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use thzip_core::plan::{ExtractPlan, OverwritePolicy};
+use thzip_core::secret::SecretString;
 use thzip_core::task::{CancelToken, SharedReader, TaskId, TaskPhase};
 use thzip_core::types::{ArchiveEntry, ArchiveKind, EntryId, Method};
 
@@ -150,6 +151,8 @@ pub struct PendingPassword {
     pub error: Option<String>,
     /// 是否已经尝试过用 DPAPI 保存的密码预填；避免用户清空后被反复填回。
     pub prefilled: bool,
+    /// 已保存密码的快照（最新在前），只在弹出时解密一次。
+    pub saved: Vec<SecretString>,
 }
 
 pub struct PendingExtract {

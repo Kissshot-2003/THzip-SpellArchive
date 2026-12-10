@@ -336,6 +336,7 @@ pub enum TextKey {
     TaskExtractEntry,
     OpenedExternally,
     TempDirFailed,
+    SavedPasswords,
 }
 
 impl TextKey {
@@ -621,6 +622,7 @@ impl TextKey {
         TextKey::TaskExtractEntry,
         TextKey::OpenedExternally,
         TextKey::TempDirFailed,
+        TextKey::SavedPasswords,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -905,6 +907,7 @@ impl TextKey {
             TextKey::TaskExtractEntry => "task_extract_entry",
             TextKey::OpenedExternally => "opened_externally",
             TextKey::TempDirFailed => "temp_dir_failed",
+            TextKey::SavedPasswords => "saved_passwords",
         }
     }
 }
@@ -1209,6 +1212,7 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::TaskExtractEntry => "提取：{name}",
             TextKey::OpenedExternally => "已用默认程序打开：{name}",
             TextKey::TempDirFailed => "无法创建临时目录",
+            TextKey::SavedPasswords => "已保存的密码",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1538,6 +1542,7 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::TaskExtractEntry => "Extracting: {name}",
             TextKey::OpenedExternally => "Opened with default app: {name}",
             TextKey::TempDirFailed => "Could not create a temporary folder",
+            TextKey::SavedPasswords => "Saved passwords",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1869,6 +1874,7 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::TaskExtractEntry => "展開中：{name}",
             TextKey::OpenedExternally => "既定のアプリで開きました：{name}",
             TextKey::TempDirFailed => "一時フォルダーを作成できません",
+            TextKey::SavedPasswords => "保存済みパスワード",
         },
     }
 }

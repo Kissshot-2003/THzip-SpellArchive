@@ -10,7 +10,7 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use crate::backend;
 use crate::error::{ArchiveError, FailReason};
 use crate::limits::Limits;
-use crate::plan::{DecisionTable, ExtractPlan, OverwritePolicy, PlanAction};
+use crate::plan::{DecisionTable, ExtractPlan, OverwritePolicy, ResolvedAction};
 use crate::reader::{ArchiveReader, ExtractSink};
 use crate::safety::{ExtractDirSink, MemorySink, VerifySink};
 use crate::secret::SecretString;
@@ -599,23 +599,43 @@ fn run_task(
                 );
                 return Ok(());
             };
-            if let PlanAction::Reject(reason) = &item.action {
-                let reason = reason.clone();
-                send(
-                    tx,
-                    TaskEvent::Failed {
-                        task,
-                        error: reason,
-                    },
-                );
-                return Ok(());
-            }
-            let path = target.join(&item.rel_path);
+            let total_bytes = item.size;
+            let decisions = DecisionTable {
+                default: OverwritePolicy::Overwrite,
+                ..Default::default()
+            };
+            // 与 sink 用同一份决策解析最终路径：冲突改名时事件里的路径也必须对。
+            let mut resolved = crate::plan::resolve_all(&plan, &decisions);
+            let path = match resolved.remove(&id) {
+                Some(ResolvedAction::Write { path, .. }) => path,
+                Some(ResolvedAction::Reject(reason)) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: reason,
+                        },
+                    );
+                    return Ok(());
+                }
+                _ => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: FailReason::EntryExtractFailed {
+                                detail: "entry was skipped".to_owned(),
+                            },
+                        },
+                    );
+                    return Ok(());
+                }
+            };
             send(
                 tx,
                 TaskEvent::Started {
                     task,
-                    total_bytes: item.size,
+                    total_bytes,
                     total_entries: 1,
                 },
             );
@@ -627,10 +647,6 @@ fn run_task(
                 },
             );
 
-            let decisions = DecisionTable {
-                default: OverwritePolicy::Overwrite,
-                ..Default::default()
-            };
             let sink =
                 ExtractDirSink::with_control(&plan, &decisions, limits, Some(cancel.clone()));
             let mut sink = ProgressSink::new(sink, tx.clone(), task);

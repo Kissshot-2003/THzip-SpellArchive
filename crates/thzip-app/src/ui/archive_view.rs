@@ -363,6 +363,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             let mut row_right_click: Option<usize> = None;
             let mut menu_action: Option<MenuAction> = None;
             let mut enter_dir: Option<String> = None;
+            let mut nested_index: Option<usize> = None;
             let mut preview_index = None;
             let mut header_click = None;
 
@@ -405,7 +406,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 })
                 .striped(true)
                 .resizable(true)
-                .sense(egui::Sense::click())
+                .sense(egui::Sense::CLICK)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .column(
                     Column::initial(widths[0])
@@ -625,6 +626,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                             if entry.kind.is_dir() {
                                 enter_dir =
                                     Some(entry.display.trim_end_matches(['/', '\\']).to_owned());
+                            } else if looks_like_archive(&entry.display) {
+                                // 归档条目双击直接钻进内层，不再弹无意义的二进制预览。
+                                nested_index = Some(index);
                             } else {
                                 preview_index = Some(index);
                             }
@@ -771,6 +775,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             }
             if let Some(dir) = enter_dir {
                 app.enter_archive_dir(&dir);
+            }
+            if let Some(index) = nested_index {
+                app.open_entry(index, EntryOpenIntent::OpenArchive);
             }
 
             // 列宽只在非紧凑布局下持久化；紧凑布局是按窗口宽度算出来的临时值。

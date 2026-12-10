@@ -1550,17 +1550,24 @@ impl ThzipApp {
                 .last_selected
                 .or_else(|| self.selected.iter().next().copied())
         {
-            // 目录上的 Enter 等于“进入”，与双击一致；文件才弹预览。
-            if self
+            // 目录上的 Enter 等于“进入”，归档类条目直接打开内层归档；
+            // 其余文件才弹预览。三条路径与双击完全一致。
+            let is_dir = self
                 .entries
                 .get(index)
-                .is_some_and(|entry| entry.kind.is_dir())
-            {
+                .is_some_and(|entry| entry.kind.is_dir());
+            if is_dir {
                 let dir = self.entries[index]
                     .display
                     .trim_end_matches(['/', '\\'])
                     .to_owned();
                 self.enter_archive_dir(&dir);
+            } else if self
+                .entries
+                .get(index)
+                .is_some_and(|entry| looks_like_archive(&entry.display))
+            {
+                self.open_entry(index, EntryOpenIntent::OpenArchive);
             } else {
                 self.preview_entry(index);
             }

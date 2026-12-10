@@ -143,11 +143,38 @@ fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {
     let loading = app.tr.t(TextKey::PreviewLoading);
     let binary = app.tr.t(TextKey::PreviewBinary);
     let truncated_note = app.tr.t(TextKey::PreviewTruncated);
+    let prev_label = app.tr.t(TextKey::PreviousEntry);
+    let next_label = app.tr.t(TextKey::NextEntry);
     let name = app
         .preview
         .as_ref()
         .map(|preview| preview.name.clone())
         .unwrap_or_default();
+    // 导航只在当前可见行里走：筛选后不会跳到看不见的条目。
+    let rows = app.filtered_entries();
+    let current = app.preview.as_ref().and_then(|preview| {
+        rows.iter().position(|&index| {
+            app.entries
+                .get(index)
+                .is_some_and(|entry| entry.id == preview.id)
+        })
+    });
+    let prev_index = current
+        .and_then(|pos| pos.checked_sub(1))
+        .map(|pos| rows[pos]);
+    let next_index = current.and_then(|pos| rows.get(pos + 1).copied());
+    let meta = current
+        .and_then(|pos| app.entries.get(rows[pos]))
+        .map(|entry| {
+            format!(
+                "{} · {} · {}",
+                format_bytes(entry.size),
+                entry.method.label(),
+                crate::ui::format_time(entry.mtime)
+            )
+        });
+    let mut navigate = None;
+
     let mut open = true;
     egui::Window::new(format!("{title_prefix} - {name}"))
         .open(&mut open)
@@ -157,6 +184,24 @@ fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {
             let Some(preview) = app.preview.as_mut() else {
                 return;
             };
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(prev_index.is_some(), egui::Button::new(&prev_label))
+                    .clicked()
+                {
+                    navigate = prev_index;
+                }
+                if ui
+                    .add_enabled(next_index.is_some(), egui::Button::new(&next_label))
+                    .clicked()
+                {
+                    navigate = next_index;
+                }
+                if let Some(meta) = &meta {
+                    ui.label(egui::RichText::new(meta).size(11.0).color(palette.text_sub));
+                }
+            });
+            ui.separator();
             if preview.loading {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -201,6 +246,9 @@ fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {
                 ui.label(egui::RichText::new(truncated_note.clone()).color(palette.warning));
             }
         });
+    if let Some(index) = navigate {
+        app.preview_entry(index);
+    }
     if !open {
         app.preview = None;
     }
@@ -683,14 +731,16 @@ fn password_prompt(app: &mut ThzipApp, ctx: &egui::Context) {
         return;
     };
 
-    // 只在首次展示时尝试解密：之后用户清空输入不应被旧密码再次填回去。
+    // 只在首次展示时解密：之后用户清空输入不应被旧密码再次填回去。
     if !prompt.prefilled {
         prompt.prefilled = true;
-        if remember_available
-            && prompt.input.is_empty()
-            && let Some(saved) = crate::secret_store::load()
+        if remember_available {
+            prompt.saved = crate::secret_store::load_all();
+        }
+        if prompt.input.is_empty()
+            && let Some(first) = prompt.saved.first()
         {
-            prompt.input = saved.expose().to_owned();
+            prompt.input = first.expose().to_owned();
         }
     }
 
@@ -700,6 +750,7 @@ fn password_prompt(app: &mut ThzipApp, ctx: &egui::Context) {
     let password_hint = app.tr.t(TextKey::Password);
     let remember_label = app.tr.t(TextKey::RememberPassword);
     let remember_note = app.tr.t(TextKey::RememberPasswordNote);
+    let saved_label = app.tr.t(TextKey::SavedPasswords);
     let path = prompt.path.display().to_string();
     let mut remember = remember_available;
     let mut confirmed = false;
@@ -725,6 +776,23 @@ fn password_prompt(app: &mut ThzipApp, ctx: &egui::Context) {
             response.request_focus();
             if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                 confirmed = true;
+            }
+            // 记住的密码可能不止一个：下拉选择，避免不同包的密码互相覆盖。
+            if !prompt.saved.is_empty() {
+                egui::ComboBox::from_id_salt("saved_passwords")
+                    .selected_text(saved_label)
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for (index, secret) in prompt.saved.iter().enumerate() {
+                            let masked = "•".repeat(secret.expose().chars().count().min(12));
+                            if ui
+                                .selectable_label(false, format!("{}  {}", index + 1, masked))
+                                .clicked()
+                            {
+                                prompt.input = secret.expose().to_owned();
+                            }
+                        }
+                    });
             }
             if let Some(error) = &prompt.error {
                 ui.label(egui::RichText::new(error).color(palette.error));
@@ -753,7 +821,7 @@ fn password_prompt(app: &mut ThzipApp, ctx: &egui::Context) {
         if let Some(prompt) = app.pending_password.take() {
             if remember && !prompt.input.is_empty() {
                 if let Err(err) =
-                    crate::secret_store::save(&SecretString::new(prompt.input.clone()))
+                    crate::secret_store::remember(&SecretString::new(prompt.input.clone()))
                 {
                     crate::logging::warn_fields(
                         "secret",

@@ -2,7 +2,9 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use thzip_core::types::Method;
 
-use crate::app::{RelocateMode, RowClick, SortKey, ThzipApp, select_row};
+use crate::app::{
+    EntryOpenIntent, RelocateMode, RowClick, SortKey, ThzipApp, looks_like_archive, select_row,
+};
 use crate::i18n::TextKey;
 use crate::theme::ResKey;
 use crate::ui::format_bytes;
@@ -21,6 +23,8 @@ const CRC_W: f32 = 82.0;
 enum MenuAction {
     Preview,
     Extract,
+    OpenNested,
+    OpenWith,
     Rename,
     Move,
     BatchRename,
@@ -58,6 +62,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let regex_rename_text = app.tr.t(TextKey::RegexRenameSelected);
     let preview_label = app.tr.t(TextKey::Preview);
     let extract_label = app.tr.t(TextKey::Extract);
+    let open_nested_label = app.tr.t(TextKey::OpenNested);
+    let open_with_label = app.tr.t(TextKey::OpenWithDefault);
     let copy_name_label = app.tr.t(TextKey::CopyName);
     let enter_folder_label = app.tr.t(TextKey::EnterFolder);
     let locate_folder_label = app.tr.t(TextKey::LocateInFolder);
@@ -357,6 +363,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             let mut row_right_click: Option<usize> = None;
             let mut menu_action: Option<MenuAction> = None;
             let mut enter_dir: Option<String> = None;
+            let mut nested_index: Option<usize> = None;
             let mut preview_index = None;
             let mut header_click = None;
 
@@ -399,7 +406,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 })
                 .striped(true)
                 .resizable(true)
-                .sense(egui::Sense::click())
+                .sense(egui::Sense::CLICK)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .column(
                     Column::initial(widths[0])
@@ -619,6 +626,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                             if entry.kind.is_dir() {
                                 enter_dir =
                                     Some(entry.display.trim_end_matches(['/', '\\']).to_owned());
+                            } else if looks_like_archive(&entry.display) {
+                                // 归档条目双击直接钻进内层，不再弹无意义的二进制预览。
+                                nested_index = Some(index);
                             } else {
                                 preview_index = Some(index);
                             }
@@ -640,6 +650,18 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                             if ui.button(&extract_label).clicked() {
                                 menu_action = Some(MenuAction::Extract);
                                 ui.close();
+                            }
+                            if single && !entry.kind.is_dir() {
+                                if looks_like_archive(&entry.display)
+                                    && ui.button(&open_nested_label).clicked()
+                                {
+                                    menu_action = Some(MenuAction::OpenNested);
+                                    ui.close();
+                                }
+                                if ui.button(&open_with_label).clicked() {
+                                    menu_action = Some(MenuAction::OpenWith);
+                                    ui.close();
+                                }
                             }
                             if entry.kind.is_dir() {
                                 if ui.button(&enter_folder_label).clicked() {
@@ -728,6 +750,16 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     }
                 }
                 Some(MenuAction::Extract) => app.begin_extract_dialog(),
+                Some(MenuAction::OpenNested) => {
+                    if let Some(index) = app.selected.iter().next().copied() {
+                        app.open_entry(index, EntryOpenIntent::OpenArchive);
+                    }
+                }
+                Some(MenuAction::OpenWith) => {
+                    if let Some(index) = app.selected.iter().next().copied() {
+                        app.open_entry(index, EntryOpenIntent::ShellOpen);
+                    }
+                }
                 Some(MenuAction::Rename) => relocate_rename = true,
                 Some(MenuAction::Move) => relocate_move = true,
                 Some(MenuAction::BatchRename) => relocate_batch = true,
@@ -743,6 +775,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             }
             if let Some(dir) = enter_dir {
                 app.enter_archive_dir(&dir);
+            }
+            if let Some(index) = nested_index {
+                app.open_entry(index, EntryOpenIntent::OpenArchive);
             }
 
             // 列宽只在非紧凑布局下持久化；紧凑布局是按窗口宽度算出来的临时值。

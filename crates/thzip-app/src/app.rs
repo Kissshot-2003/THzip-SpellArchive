@@ -85,6 +85,12 @@ pub struct ThzipApp {
     startup: Option<StartupRequest>,
     /// 归档重写任务：完成后需要重新打开该路径。
     pending_rewrite: Option<(TaskId, PathBuf)>,
+    /// 单条目提取任务：完成后按意图打开内层归档或交给默认程序。
+    pending_entry: Option<PendingEntry>,
+    /// 最近一次「打开归档」任务及其路径：失败时用它定位密码框，而不是当前标签页。
+    pending_open: Option<(TaskId, PathBuf)>,
+    /// 本次运行创建的嵌套提取临时目录；退出时清理，异常退出由启动清扫兜底。
+    nested_temps: Vec<PathBuf>,
 
     pub runner: TaskRunner,
     pub tasks: Vec<TaskView>,
@@ -104,6 +110,9 @@ pub struct ThzipApp {
     next_theme_check: Instant,
     window_size: Option<[f32; 2]>,
     window_pos: Option<[f32; 2]>,
+    window_maximized: bool,
+    /// 当前窗口标题；只在归档切换时发一次 ViewportCommand。
+    window_title: String,
     /// 首帧才拿得到显示器信息，用它保证只做一次"窗口是否还在屏幕内"的校验。
     window_checked: bool,
     tray: Option<Tray>,
@@ -190,6 +199,9 @@ impl ThzipApp {
             commands: CommandPaletteState::default(),
             startup: None,
             pending_rewrite: None,
+            pending_entry: None,
+            pending_open: None,
+            nested_temps: Vec::new(),
             runner: TaskRunner::new(2),
             tasks: Vec::new(),
             pending_password: None,
@@ -206,6 +218,8 @@ impl ThzipApp {
             next_theme_check: Instant::now() + Duration::from_secs(1),
             window_size: prefs.window_size,
             window_pos: prefs.window_pos,
+            window_maximized: prefs.window_maximized,
+            window_title: "THzip-SpellArchive".to_owned(),
             window_checked: false,
             tray,
             quitting: false,
@@ -406,6 +420,8 @@ impl ThzipApp {
         self.tabs[self.active_tab] = current;
         self.active_tab = index;
         self.restore_active_tab(target);
+        // 预览窗口没有按标签页归档：切页后它的 EntryId 可能指向新页的别的条目。
+        self.preview = None;
         let name = self.tab_title(index);
         self.status = self.tr.tf(TextKey::TabSwitched, &[("name", &name)]);
     }
@@ -423,8 +439,11 @@ impl ThzipApp {
             self.reader = None;
             self.entries.clear();
             self.search.clear();
+            self.archive_dir.clear();
             self.selected.clear();
             self.last_selected = None;
+            self.comment = None;
+            self.preview = None;
             self.outcomes.clear();
             self.status = self.tr.t(TextKey::StatusReady).to_owned();
             return;
@@ -452,6 +471,29 @@ impl ThzipApp {
         }
         let remaining = self.tabs.len().to_string();
         self.status = self.tr.tf(TextKey::TabClosed, &[("count", &remaining)]);
+    }
+
+    /// 关闭除 `keep` 之外的标签页，并激活保留的那个。
+    pub fn close_other_tabs(&mut self, keep: usize) {
+        if keep >= self.tabs.len() {
+            return;
+        }
+        if keep != self.active_tab {
+            self.activate_tab(keep);
+        }
+        while self.tabs.len() > 1 {
+            // 活动标签始终保留；从下标 0 开始关，活动下标会随之左移。
+            let index = if self.active_tab == 0 { 1 } else { 0 };
+            self.close_tab(index);
+        }
+    }
+
+    /// 关闭全部标签页，回到空白状态。
+    pub fn close_all_tabs(&mut self) {
+        while self.tabs.len() > 1 {
+            self.close_tab(0);
+        }
+        self.close_tab(0);
     }
 
     /// 打开归档成功时决定是替换当前标签还是新开一个。
@@ -562,6 +604,7 @@ impl ThzipApp {
             sort_asc: self.sort_asc,
             window_size: self.window_size,
             window_pos: self.window_pos,
+            window_maximized: self.window_maximized,
             column_widths: self.column_widths.clone(),
             pack_templates: self.pack_templates.clone(),
             limits: crate::prefs::LimitPrefs::from_limits(&self.limits),
@@ -838,9 +881,66 @@ impl ThzipApp {
     pub fn open_path(&mut self, path: PathBuf, password: Option<SecretString>) {
         let name = file_name(&path);
         self.status = self.tr.tf(TextKey::OpeningFile, &[("name", &name)]);
-        let handle = self.runner.submit(TaskOp::Open { path, password });
+        let handle = self.runner.submit(TaskOp::Open {
+            path: path.clone(),
+            password,
+        });
+        self.pending_open = Some((handle.id, path));
         let task_name = self.tr.tf(TextKey::TaskOpen, &[("name", &name)]);
         self.push_task(handle, task_name);
+    }
+
+    /// 单条目提取用的临时目录。前缀固定，启动清扫只删自己的目录。
+    fn nested_temp_dir() -> Option<PathBuf> {
+        let stamp = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            ".thzip-spellarchive.nested.{}.{}",
+            std::process::id(),
+            stamp
+        ));
+        std::fs::create_dir_all(&path).ok()?;
+        Some(path)
+    }
+
+    /// 提取单个条目：`OpenArchive` 提取后在应用内打开，`ShellOpen` 交给默认程序。
+    pub fn open_entry(&mut self, index: usize, intent: EntryOpenIntent) {
+        let Some(reader) = self.reader.clone() else {
+            return;
+        };
+        let Some(entry) = self.entries.get(index) else {
+            return;
+        };
+        let id = entry.id;
+        let name = entry.display.to_string();
+        let Some(temp) = Self::nested_temp_dir() else {
+            self.status = self.tr.t(TextKey::TempDirFailed).to_owned();
+            return;
+        };
+        let handle = self.runner.submit(TaskOp::ExtractEntry {
+            reader,
+            id,
+            target: temp.clone(),
+            limits: self.limits,
+        });
+        let task = handle.id;
+        let task_name = self.tr.tf(TextKey::TaskExtractEntry, &[("name", &name)]);
+        self.push_task(handle, task_name);
+        self.pending_entry = Some(PendingEntry {
+            task,
+            intent,
+            name,
+            temp: temp.clone(),
+        });
+        self.nested_temps.push(temp);
+    }
+
+    /// 删除一个本次运行创建的临时目录（失败留给启动清扫）。
+    fn discard_nested_temp(&mut self, temp: &PathBuf) {
+        let _ = std::fs::remove_dir_all(temp);
+        self.nested_temps.retain(|path| path != temp);
     }
 
     /// 解压前预检：选目标目录、生成计划，交给确认弹窗。
@@ -1014,12 +1114,16 @@ impl ThzipApp {
                 entries,
                 reader,
             } => {
+                self.pending_open.take_if(|(id, _)| *id == task);
                 self.prepare_tab_for_open(&path);
                 let comment = reader.lock().ok().and_then(|reader| reader.comment());
                 self.archive_name = file_name(&path);
                 self.archive_kind = Some(kind);
                 self.archive_path = Some(path.clone());
-                self.remember_recent(path.clone());
+                // 内层归档是从临时目录打开的；写进最近列表的话，清理后就变成死链。
+                if !is_nested_temp(&path) {
+                    self.remember_recent(path.clone());
+                }
                 self.reader = Some(reader);
                 self.entries = entries.to_vec();
                 self.comment = comment;
@@ -1065,6 +1169,7 @@ impl ThzipApp {
                     input: String::new(),
                     error: None,
                     prefilled: false,
+                    saved: Vec::new(),
                 });
             }
             TaskEvent::PhaseChanged { task, phase } => {
@@ -1208,6 +1313,27 @@ impl ThzipApp {
                     }
                 }
             }
+            TaskEvent::EntryExtracted { task, path, .. } => {
+                let Some(pending) = self.pending_entry.take_if(|pending| pending.task == task)
+                else {
+                    return;
+                };
+                if let Some(view) = self.task_mut(task) {
+                    view.phase = TaskPhase::Done;
+                    view.progress = 1.0;
+                }
+                match pending.intent {
+                    EntryOpenIntent::OpenArchive => self.open_path(path, None),
+                    EntryOpenIntent::ShellOpen => {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg(&path)
+                            .spawn();
+                        self.status = self
+                            .tr
+                            .tf(TextKey::OpenedExternally, &[("name", &pending.name)]);
+                    }
+                }
+            }
             TaskEvent::Rewritten { task, path, report } => {
                 let summary = self.tr.tf(
                     TextKey::RewriteSummary,
@@ -1313,6 +1439,10 @@ impl ThzipApp {
                 self.next_theme_check = Instant::now();
             }
             TaskEvent::Failed { task, error } => {
+                // 单条目提取失败：临时目录立即回收，不留垃圾。
+                if let Some(pending) = self.pending_entry.take_if(|pending| pending.task == task) {
+                    self.discard_nested_temp(&pending.temp);
+                }
                 let task_text = task.to_string();
                 let error_text = error.to_string();
                 crate::logging::error_fields(
@@ -1325,14 +1455,23 @@ impl ThzipApp {
                     view.phase = TaskPhase::Failed;
                     view.detail = Some(text.clone());
                 }
+                // 失败的是最近提交的打开任务时，用它自己的路径。旧实现用当前标签页的
+                // archive_path，多标签下会去重试另一个包。
+                let failed_path = self
+                    .pending_open
+                    .take_if(|(id, _)| *id == task)
+                    .map(|(_, path)| path);
+                // 只有 Open 任务失败才值得重弹密码框；解压内层条目失败时
+                // 提示的是外层归档的密码，只会误导用户。
                 if error.is_password_related()
-                    && let Some(path) = self.archive_path.clone()
+                    && let Some(path) = failed_path
                 {
                     self.pending_password = Some(PendingPassword {
                         path,
                         input: String::new(),
                         error: Some(text.clone()),
                         prefilled: false,
+                        saved: Vec::new(),
                     });
                 }
                 if let Some(path) = self
@@ -1362,8 +1501,10 @@ impl ThzipApp {
             return;
         }
         let typing = ctx.text_edit_focused();
+        // 弹出菜单（右键菜单、下拉框）打开时，方向键 / Esc / Enter 属于它。
+        let popup_open = ctx.any_popup_open();
         // 有控件持有键盘焦点时把 Enter 让给它（按钮激活、下拉确认等）。
-        let enter_is_free = ctx.memory(|memory| memory.focused().is_none());
+        let enter_is_free = !popup_open && ctx.memory(|memory| memory.focused().is_none());
         let (mut open, mut extract, mut pack, mut test, mut search) =
             (false, false, false, false, false);
         let (mut select_all, mut delete, mut rename, mut refresh) = (false, false, false, false);
@@ -1386,7 +1527,6 @@ impl ThzipApp {
                 delete = input.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
                 rename = input.consume_key(egui::Modifiers::NONE, egui::Key::F2);
                 refresh = input.consume_key(egui::Modifiers::NONE, egui::Key::F5);
-                escape = input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
                 // 标签页操作与浏览器 / 主流归档工具一致：Ctrl+W 关闭，Ctrl+Tab 轮换。
                 close_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::W);
                 next_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Tab);
@@ -1398,19 +1538,23 @@ impl ThzipApp {
                     egui::Key::Tab,
                 );
 
+                escape = !popup_open && input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+
                 // 列表键盘导航：方向键移动光标，Shift 连选，Home/End/PageUp/PageDown 跳转。
-                // 只在没有文本框抢焦点时接管，输入法组合期间也不会误触。
+                // 只在没有文本框或弹出菜单抢焦点时接管，输入法组合期间也不会误触。
                 let extend = input.modifiers.shift;
-                for (key, step) in [
-                    (egui::Key::ArrowUp, RowMove::Up),
-                    (egui::Key::ArrowDown, RowMove::Down),
-                    (egui::Key::Home, RowMove::Home),
-                    (egui::Key::End, RowMove::End),
-                    (egui::Key::PageUp, RowMove::PageUp),
-                    (egui::Key::PageDown, RowMove::PageDown),
-                ] {
-                    if input.key_pressed(key) {
-                        nav = Some((step, extend));
+                if !popup_open {
+                    for (key, step) in [
+                        (egui::Key::ArrowUp, RowMove::Up),
+                        (egui::Key::ArrowDown, RowMove::Down),
+                        (egui::Key::Home, RowMove::Home),
+                        (egui::Key::End, RowMove::End),
+                        (egui::Key::PageUp, RowMove::PageUp),
+                        (egui::Key::PageDown, RowMove::PageDown),
+                    ] {
+                        if input.key_pressed(key) {
+                            nav = Some((step, extend));
+                        }
                     }
                 }
                 // 有控件持有键盘焦点时把 Enter 让给它（按钮激活、下拉确认等）。
@@ -1435,7 +1579,27 @@ impl ThzipApp {
                 .last_selected
                 .or_else(|| self.selected.iter().next().copied())
         {
-            self.preview_entry(index);
+            // 目录上的 Enter 等于“进入”，归档类条目直接打开内层归档；
+            // 其余文件才弹预览。三条路径与双击完全一致。
+            let is_dir = self
+                .entries
+                .get(index)
+                .is_some_and(|entry| entry.kind.is_dir());
+            if is_dir {
+                let dir = self.entries[index]
+                    .display
+                    .trim_end_matches(['/', '\\'])
+                    .to_owned();
+                self.enter_archive_dir(&dir);
+            } else if self
+                .entries
+                .get(index)
+                .is_some_and(|entry| looks_like_archive(&entry.display))
+            {
+                self.open_entry(index, EntryOpenIntent::OpenArchive);
+            } else {
+                self.preview_entry(index);
+            }
         }
         if copy {
             self.copy_selected_names(ctx);
@@ -1535,15 +1699,32 @@ impl eframe::App for ThzipApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        // 窗口标题跟随当前标签页，任务栏和 Alt+Tab 里也能分辨。
+        let title = if self.archive_name.is_empty() {
+            "THzip-SpellArchive".to_owned()
+        } else {
+            format!("{} - THzip-SpellArchive", self.archive_name)
+        };
+        if title != self.window_title {
+            self.window_title = title.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+
         // 记住窗口大小与位置；最大化/最小化时几何值不是用户意图，跳过以免覆盖。
-        let (outer, inner, skip_geometry) = ctx.input(|input| {
+        let (outer, inner, maximized, minimized) = ctx.input(|input| {
             let viewport = input.viewport();
             (
                 viewport.outer_rect,
                 viewport.inner_rect,
-                viewport.maximized.unwrap_or(false) || viewport.minimized.unwrap_or(false),
+                viewport.maximized.unwrap_or(false),
+                viewport.minimized.unwrap_or(false),
             )
         });
+        if maximized != self.window_maximized {
+            self.window_maximized = maximized;
+            self.settings_dirty = true;
+        }
+        let skip_geometry = maximized || minimized;
         if !skip_geometry {
             if let Some(rect) = inner {
                 let size = [rect.width().round(), rect.height().round()];
@@ -1650,6 +1831,17 @@ impl eframe::App for ThzipApp {
     fn on_exit(&mut self) {
         // 关闭窗口时可能还在 400ms 防抖窗口内，退出必须强制写一次。
         self.save_prefs();
+        // 先放掉归档句柄，Windows 才允许删除仍被内层归档占用的临时文件。
+        self.reader = None;
+        self.pending_extract = None;
+        for tab in &mut self.tabs {
+            tab.reader = None;
+        }
+        // 嵌套提取的临时目录退出即清；异常退出留给下次启动的清扫。
+        let temps = std::mem::take(&mut self.nested_temps);
+        for temp in temps {
+            let _ = std::fs::remove_dir_all(temp);
+        }
     }
 }
 
@@ -1658,6 +1850,35 @@ fn is_preview_image(name: &str) -> bool {
     [".png", ".jpg", ".jpeg", ".gif", ".bmp"]
         .iter()
         .any(|extension| name.ends_with(extension))
+}
+
+/// 按扩展名判断条目是否看起来是归档。///
+/// 只用于决定右键菜单要不要显示「打开内层归档」；真正的格式判定仍由
+/// backend 的 magic bytes 在提取后完成。
+pub(crate) fn looks_like_archive(name: &str) -> bool {
+    const EXTS: &[&str] = &[
+        "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
+        "lz4", "tlz4", "jar",
+    ];
+    let lower = name.to_ascii_lowercase();
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+    EXTS.iter().any(|ext| {
+        base.len() > ext.len()
+            && base.ends_with(ext)
+            && base.as_bytes()[base.len() - ext.len() - 1] == b'.'
+    })
+}
+
+/// 是否是「打开内层归档」用的临时路径。
+///
+/// 内层归档解到 `%TEMP%\.thzip-spellarchive.nested.<pid>.<n>\…`，退出即清理；
+/// 这类路径不能进「最近打开」，否则用户下次点开是死链。
+pub(crate) fn is_nested_temp(path: &std::path::Path) -> bool {
+    const PREFIX: &str = ".thzip-spellarchive.nested.";
+    path.ancestors().any(|part| {
+        part.file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(PREFIX))
+    })
 }
 
 fn file_name(path: &std::path::Path) -> String {

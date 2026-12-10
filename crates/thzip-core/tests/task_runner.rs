@@ -507,3 +507,54 @@ fn preview_reads_prefix_and_truncates() {
     assert_eq!(&data[..], b"hell");
     assert!(truncated);
 }
+
+#[test]
+fn extracts_single_entry_through_worker() {
+    let dir = TempDir::new("extract-entry");
+    let archive = dir.path().join("entries.zip");
+    write_zip(&archive, &[("a.txt", b"first"), ("b.txt", b"second")]);
+    let target = dir.path().join("out");
+    std::fs::create_dir_all(&target).unwrap();
+
+    let mut runner = TaskRunner::new(1);
+    let open = runner.submit(TaskOp::Open {
+        path: archive,
+        password: None,
+    });
+    let events = pump_until(&runner, Instant::now() + Duration::from_secs(10), |event| {
+        matches!(
+            event,
+            TaskEvent::Opened { task, .. } | TaskEvent::Failed { task, .. } if *task == open.id
+        )
+    });
+    let reader = events
+        .iter()
+        .find_map(|event| match event {
+            TaskEvent::Opened { reader, .. } => Some(reader.clone()),
+            _ => None,
+        })
+        .expect("archive should open");
+
+    let op = runner.submit(TaskOp::ExtractEntry {
+        reader,
+        id: 1,
+        target: target.clone(),
+        limits: thzip_core::Limits::default(),
+    });
+    let events = pump_until(&runner, Instant::now() + Duration::from_secs(10), |event| {
+        matches!(
+            event,
+            TaskEvent::EntryExtracted { task, .. } | TaskEvent::Failed { task, .. }
+                if *task == op.id
+        )
+    });
+    let path = events
+        .iter()
+        .find_map(|event| match event {
+            TaskEvent::EntryExtracted { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .expect("entry should extract");
+    assert!(path.starts_with(&target));
+    assert_eq!(std::fs::read(&path).unwrap(), b"second");
+}

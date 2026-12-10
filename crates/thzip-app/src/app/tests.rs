@@ -47,9 +47,11 @@ fn folder_view_lists_direct_children_and_recurses_on_search() {
     assert!(folder_matches("docs/sub/deep.txt", "docs", true));
     // 前缀必须落在分隔符上，docs2 不是 docs 的子项。
     assert!(!folder_matches("docs2/a.txt", "docs", false));
-    // 反斜杠路径同样识别。
+    // 反斜杠路径同样识别，且嵌套目录可混用分隔符。
     assert!(folder_matches("docs\\note.txt", "docs", false));
     assert!(!folder_matches("docs\\sub\\deep.txt", "docs", false));
+    assert!(folder_matches("docs\\sub\\deep.txt", "docs/sub", false));
+    assert!(folder_matches("docs/sub\\deep.txt", "docs\\sub", true));
 }
 
 #[test]
@@ -69,6 +71,31 @@ fn breadcrumbs_split_archive_paths() {
             ("sub".to_owned(), "docs/sub".to_owned()),
         ]
     );
+}
+
+#[test]
+fn detects_archive_names_for_nested_open() {
+    use super::looks_like_archive;
+    assert!(looks_like_archive("inner.zip"));
+    assert!(looks_like_archive("dir/inner.7z"));
+    assert!(looks_like_archive("a.tar.gz"));
+    assert!(looks_like_archive("A.ZIP"));
+    assert!(!looks_like_archive("note.txt"));
+    assert!(!looks_like_archive("zip"));
+    assert!(!looks_like_archive("a.zipx"));
+}
+
+#[test]
+fn nested_temp_paths_are_recognised() {
+    use super::is_nested_temp;
+    let base = std::env::temp_dir();
+    assert!(is_nested_temp(
+        &base
+            .join(".thzip-spellarchive.nested.1.2")
+            .join("inner.zip")
+    ));
+    assert!(!is_nested_temp(&base.join("inner.zip")));
+    assert!(!is_nested_temp(std::path::Path::new("C:/work/archive.zip")));
 }
 
 #[test]

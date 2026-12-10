@@ -127,6 +127,8 @@ pub struct Prefs {
     pub window_size: Option<[f32; 2]>,
     /// 主窗口左上角（逻辑点）。启动时若不在任何显示器内会被拉回主屏。
     pub window_pos: Option<[f32; 2]>,
+    /// 上次退出时窗口是否最大化；最大化时 size/pos 保留还原后的值。
+    pub window_maximized: bool,
     /// 归档表各列宽度（名称/大小/压缩后/比率/方法/时间/CRC/标记）。
     /// 存空或长度不足时按内置默认值补齐，旧配置无需迁移。
     pub column_widths: Option<Vec<f32>>,
@@ -158,6 +160,7 @@ impl Default for Prefs {
             sort_asc: true,
             window_size: None,
             window_pos: None,
+            window_maximized: false,
             column_widths: None,
             pack_templates: Vec::new(),
             limits: LimitPrefs::default(),
@@ -422,6 +425,12 @@ mod tests {
     fn parses_window_size() {
         let prefs: Prefs = toml::from_str("window_size = [1280.0, 800.0]\n").unwrap();
         assert_eq!(prefs.window_size, Some([1280.0, 800.0]));
+    }
+
+    #[test]
+    fn parses_window_maximized() {
+        let prefs: Prefs = toml::from_str("window_maximized = true\n").unwrap();
+        assert!(prefs.window_maximized);
     }
 
     #[test]

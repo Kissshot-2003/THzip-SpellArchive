@@ -212,23 +212,27 @@ pub(crate) fn move_selection(
 
 /// 条目是否属于当前浏览的文件夹。
 ///
-/// `dir` 是不带尾分隔符的归档内路径（空串 = 根）。不搜索时只算直接子项，
-/// 搜索时递归整棵子树；目录自身的条目不会被当成自己的子项。
+/// `dir` 是不带尾分隔符的归档内路径（空串 = 根）。按路径段比较，兼容归档内
+/// 混用 `/` 与 `\` 的条目；不搜索时只算直接子项，搜索时递归整棵子树；
+/// 目录自身的条目不会被当成自己的子项。
 pub(crate) fn folder_matches(name: &str, dir: &str, recursive: bool) -> bool {
     if dir.is_empty() {
         return true;
     }
-    let name = name.trim_end_matches(['/', '\\']);
-    let Some(rest) = name.strip_prefix(dir) else {
-        return false;
-    };
-    let Some(rest) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')) else {
-        return false;
-    };
-    if rest.is_empty() {
+    let mut segments = name
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty());
+    for wanted in dir.split(['/', '\\']).filter(|segment| !segment.is_empty()) {
+        match segments.next() {
+            Some(segment) if segment == wanted => {}
+            _ => return false,
+        }
+    }
+    if segments.next().is_none() {
+        // 正是目录自身。
         return false;
     }
-    recursive || !rest.contains(['/', '\\'])
+    recursive || segments.next().is_none()
 }
 
 /// 把归档内路径拆成面包屑：(显示名, 截至该级的完整前缀)。

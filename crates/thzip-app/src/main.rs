@@ -74,6 +74,10 @@ fn main() -> eframe::Result<()> {
         // 坐标是否仍落在可见屏幕上由 app 首帧用 Win32 校验后修正。
         viewport = viewport.with_position(pos);
     }
+    // 还原上次的最大化状态；还原尺寸已在上面的 inner_size 里。
+    if prefs.window_maximized {
+        viewport = viewport.with_maximized(true);
+    }
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -146,6 +150,51 @@ fn sweep_stale_temp_files() {
             &format!("swept {removed} stale temp files in temp dir"),
         );
     }
+    let removed = sweep_nested_dirs(&std::env::temp_dir(), age);
+    if removed > 0 {
+        logging::debug(
+            "startup",
+            &format!("swept {removed} stale nested temp dirs"),
+        );
+    }
+}
+
+/// 清理上次运行遗留的内层归档临时目录（`.thzip-spellarchive.nested.<pid>.<n>`）。
+/// 只删本程序自己的前缀，且超过门槛，避免误删另一个实例正在用的目录。
+fn sweep_nested_dirs(dir: &std::path::Path, min_age: std::time::Duration) -> usize {
+    const PREFIX: &str = ".thzip-spellarchive.nested.";
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(PREFIX) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .unwrap_or_default();
+        if age < min_age {
+            continue;
+        }
+        if std::fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// 只认本程序自己的临时文件名（`.thzip-spellarchive.<pid>.<n>.tmp`），

@@ -47,9 +47,11 @@ fn folder_view_lists_direct_children_and_recurses_on_search() {
     assert!(folder_matches("docs/sub/deep.txt", "docs", true));
     // 前缀必须落在分隔符上，docs2 不是 docs 的子项。
     assert!(!folder_matches("docs2/a.txt", "docs", false));
-    // 反斜杠路径同样识别。
+    // 反斜杠路径同样识别，且嵌套目录可混用分隔符。
     assert!(folder_matches("docs\\note.txt", "docs", false));
     assert!(!folder_matches("docs\\sub\\deep.txt", "docs", false));
+    assert!(folder_matches("docs\\sub\\deep.txt", "docs/sub", false));
+    assert!(folder_matches("docs/sub\\deep.txt", "docs\\sub", true));
 }
 
 #[test]

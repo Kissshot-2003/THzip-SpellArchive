@@ -74,6 +74,10 @@ fn main() -> eframe::Result<()> {
         // 坐标是否仍落在可见屏幕上由 app 首帧用 Win32 校验后修正。
         viewport = viewport.with_position(pos);
     }
+    // 还原上次的最大化状态；还原尺寸已在上面的 inner_size 里。
+    if prefs.window_maximized {
+        viewport = viewport.with_maximized(true);
+    }
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()

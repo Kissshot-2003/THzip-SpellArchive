@@ -141,7 +141,11 @@ pub fn tab_bar(app: &mut ThzipApp, root: &mut egui::Ui) {
 
     let mut switch = None;
     let mut close = None;
+    let mut close_others = None;
+    let mut close_all = false;
     let close_tab = app.tr.t(TextKey::CloseTab);
+    let close_others_label = app.tr.t(TextKey::CloseOtherTabs);
+    let close_all_label = app.tr.t(TextKey::CloseAllTabs);
     egui::Panel::top("tab_bar").show(root, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.add_space(2.0);
@@ -156,6 +160,20 @@ pub fn tab_bar(app: &mut ThzipApp, root: &mut egui::Ui) {
                 if tab_response.middle_clicked() {
                     close = Some(index);
                 }
+                tab_response.context_menu(|ui| {
+                    if ui.button(&close_tab).clicked() {
+                        close = Some(index);
+                        ui.close();
+                    }
+                    if ui.button(&close_others_label).clicked() {
+                        close_others = Some(index);
+                        ui.close();
+                    }
+                    if ui.button(&close_all_label).clicked() {
+                        close_all = true;
+                        ui.close();
+                    }
+                });
                 if ui.small_button("×").on_hover_text(&close_tab).clicked() {
                     close = Some(index);
                 }
@@ -169,6 +187,10 @@ pub fn tab_bar(app: &mut ThzipApp, root: &mut egui::Ui) {
     }
     if let Some(index) = close {
         app.close_tab(index);
+    } else if let Some(index) = close_others {
+        app.close_other_tabs(index);
+    } else if close_all {
+        app.close_all_tabs();
     }
 }
 

@@ -329,6 +329,8 @@ pub enum TextKey {
     PropNo,
     CopyInfo,
     FilterHint,
+    CloseOtherTabs,
+    CloseAllTabs,
 }
 
 impl TextKey {
@@ -607,6 +609,8 @@ impl TextKey {
         TextKey::PropNo,
         TextKey::CopyInfo,
         TextKey::FilterHint,
+        TextKey::CloseOtherTabs,
+        TextKey::CloseAllTabs,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -884,6 +888,8 @@ impl TextKey {
             TextKey::PropNo => "prop_no",
             TextKey::CopyInfo => "copy_info",
             TextKey::FilterHint => "filter_hint",
+            TextKey::CloseOtherTabs => "close_other_tabs",
+            TextKey::CloseAllTabs => "close_all_tabs",
         }
     }
 }
@@ -1181,6 +1187,8 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PropNo => "否",
             TextKey::CopyInfo => "复制信息",
             TextKey::FilterHint => "过滤当前目录…",
+            TextKey::CloseOtherTabs => "关闭其他标签页",
+            TextKey::CloseAllTabs => "关闭全部标签页",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1503,6 +1511,8 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PropNo => "No",
             TextKey::CopyInfo => "Copy info",
             TextKey::FilterHint => "Filter this folder…",
+            TextKey::CloseOtherTabs => "Close other tabs",
+            TextKey::CloseAllTabs => "Close all tabs",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1827,6 +1837,8 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PropNo => "いいえ",
             TextKey::CopyInfo => "情報をコピー",
             TextKey::FilterHint => "このフォルダーを絞り込む…",
+            TextKey::CloseOtherTabs => "他のタブを閉じる",
+            TextKey::CloseAllTabs => "すべてのタブを閉じる",
         },
     }
 }

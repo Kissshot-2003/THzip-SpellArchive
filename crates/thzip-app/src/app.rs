@@ -104,6 +104,7 @@ pub struct ThzipApp {
     next_theme_check: Instant,
     window_size: Option<[f32; 2]>,
     window_pos: Option<[f32; 2]>,
+    window_maximized: bool,
     /// 首帧才拿得到显示器信息，用它保证只做一次"窗口是否还在屏幕内"的校验。
     window_checked: bool,
     tray: Option<Tray>,
@@ -206,6 +207,7 @@ impl ThzipApp {
             next_theme_check: Instant::now() + Duration::from_secs(1),
             window_size: prefs.window_size,
             window_pos: prefs.window_pos,
+            window_maximized: prefs.window_maximized,
             window_checked: false,
             tray,
             quitting: false,
@@ -454,6 +456,29 @@ impl ThzipApp {
         self.status = self.tr.tf(TextKey::TabClosed, &[("count", &remaining)]);
     }
 
+    /// 关闭除 `keep` 之外的标签页，并激活保留的那个。
+    pub fn close_other_tabs(&mut self, keep: usize) {
+        if keep >= self.tabs.len() {
+            return;
+        }
+        if keep != self.active_tab {
+            self.activate_tab(keep);
+        }
+        while self.tabs.len() > 1 {
+            // 活动标签始终保留；从下标 0 开始关，活动下标会随之左移。
+            let index = if self.active_tab == 0 { 1 } else { 0 };
+            self.close_tab(index);
+        }
+    }
+
+    /// 关闭全部标签页，回到空白状态。
+    pub fn close_all_tabs(&mut self) {
+        while self.tabs.len() > 1 {
+            self.close_tab(0);
+        }
+        self.close_tab(0);
+    }
+
     /// 打开归档成功时决定是替换当前标签还是新开一个。
     fn prepare_tab_for_open(&mut self, path: &PathBuf) {
         let same = self.archive_path.as_ref() == Some(path);
@@ -562,6 +587,7 @@ impl ThzipApp {
             sort_asc: self.sort_asc,
             window_size: self.window_size,
             window_pos: self.window_pos,
+            window_maximized: self.window_maximized,
             column_widths: self.column_widths.clone(),
             pack_templates: self.pack_templates.clone(),
             limits: crate::prefs::LimitPrefs::from_limits(&self.limits),
@@ -1362,8 +1388,10 @@ impl ThzipApp {
             return;
         }
         let typing = ctx.text_edit_focused();
+        // 弹出菜单（右键菜单、下拉框）打开时，方向键 / Esc / Enter 属于它。
+        let popup_open = ctx.any_popup_open();
         // 有控件持有键盘焦点时把 Enter 让给它（按钮激活、下拉确认等）。
-        let enter_is_free = ctx.memory(|memory| memory.focused().is_none());
+        let enter_is_free = !popup_open && ctx.memory(|memory| memory.focused().is_none());
         let (mut open, mut extract, mut pack, mut test, mut search) =
             (false, false, false, false, false);
         let (mut select_all, mut delete, mut rename, mut refresh) = (false, false, false, false);
@@ -1386,7 +1414,6 @@ impl ThzipApp {
                 delete = input.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
                 rename = input.consume_key(egui::Modifiers::NONE, egui::Key::F2);
                 refresh = input.consume_key(egui::Modifiers::NONE, egui::Key::F5);
-                escape = input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
                 // 标签页操作与浏览器 / 主流归档工具一致：Ctrl+W 关闭，Ctrl+Tab 轮换。
                 close_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::W);
                 next_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Tab);
@@ -1398,19 +1425,23 @@ impl ThzipApp {
                     egui::Key::Tab,
                 );
 
+                escape = !popup_open && input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+
                 // 列表键盘导航：方向键移动光标，Shift 连选，Home/End/PageUp/PageDown 跳转。
-                // 只在没有文本框抢焦点时接管，输入法组合期间也不会误触。
+                // 只在没有文本框或弹出菜单抢焦点时接管，输入法组合期间也不会误触。
                 let extend = input.modifiers.shift;
-                for (key, step) in [
-                    (egui::Key::ArrowUp, RowMove::Up),
-                    (egui::Key::ArrowDown, RowMove::Down),
-                    (egui::Key::Home, RowMove::Home),
-                    (egui::Key::End, RowMove::End),
-                    (egui::Key::PageUp, RowMove::PageUp),
-                    (egui::Key::PageDown, RowMove::PageDown),
-                ] {
-                    if input.key_pressed(key) {
-                        nav = Some((step, extend));
+                if !popup_open {
+                    for (key, step) in [
+                        (egui::Key::ArrowUp, RowMove::Up),
+                        (egui::Key::ArrowDown, RowMove::Down),
+                        (egui::Key::Home, RowMove::Home),
+                        (egui::Key::End, RowMove::End),
+                        (egui::Key::PageUp, RowMove::PageUp),
+                        (egui::Key::PageDown, RowMove::PageDown),
+                    ] {
+                        if input.key_pressed(key) {
+                            nav = Some((step, extend));
+                        }
                     }
                 }
                 // 有控件持有键盘焦点时把 Enter 让给它（按钮激活、下拉确认等）。
@@ -1435,7 +1466,20 @@ impl ThzipApp {
                 .last_selected
                 .or_else(|| self.selected.iter().next().copied())
         {
-            self.preview_entry(index);
+            // 目录上的 Enter 等于“进入”，与双击一致；文件才弹预览。
+            if self
+                .entries
+                .get(index)
+                .is_some_and(|entry| entry.kind.is_dir())
+            {
+                let dir = self.entries[index]
+                    .display
+                    .trim_end_matches(['/', '\\'])
+                    .to_owned();
+                self.enter_archive_dir(&dir);
+            } else {
+                self.preview_entry(index);
+            }
         }
         if copy {
             self.copy_selected_names(ctx);
@@ -1536,14 +1580,20 @@ impl eframe::App for ThzipApp {
         let ctx = ui.ctx().clone();
 
         // 记住窗口大小与位置；最大化/最小化时几何值不是用户意图，跳过以免覆盖。
-        let (outer, inner, skip_geometry) = ctx.input(|input| {
+        let (outer, inner, maximized, minimized) = ctx.input(|input| {
             let viewport = input.viewport();
             (
                 viewport.outer_rect,
                 viewport.inner_rect,
-                viewport.maximized.unwrap_or(false) || viewport.minimized.unwrap_or(false),
+                viewport.maximized.unwrap_or(false),
+                viewport.minimized.unwrap_or(false),
             )
         });
+        if maximized != self.window_maximized {
+            self.window_maximized = maximized;
+            self.settings_dirty = true;
+        }
+        let skip_geometry = maximized || minimized;
         if !skip_geometry {
             if let Some(rect) = inner {
                 let size = [rect.width().round(), rect.height().round()];

@@ -298,6 +298,10 @@ fn archive_actions(ui: &mut egui::Ui, app: &mut ThzipApp) {
             );
             ui.separator();
             for path in &app.recent_archives {
+                // 菜单只在展开时执行：顺手跳过已经被删掉 / 拔盘的路径。
+                if !path.is_file() {
+                    continue;
+                }
                 let name = path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())

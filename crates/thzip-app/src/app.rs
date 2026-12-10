@@ -111,6 +111,8 @@ pub struct ThzipApp {
     window_size: Option<[f32; 2]>,
     window_pos: Option<[f32; 2]>,
     window_maximized: bool,
+    /// 当前窗口标题；只在归档切换时发一次 ViewportCommand。
+    window_title: String,
     /// 首帧才拿得到显示器信息，用它保证只做一次"窗口是否还在屏幕内"的校验。
     window_checked: bool,
     tray: Option<Tray>,
@@ -217,6 +219,7 @@ impl ThzipApp {
             window_size: prefs.window_size,
             window_pos: prefs.window_pos,
             window_maximized: prefs.window_maximized,
+            window_title: "THzip-SpellArchive".to_owned(),
             window_checked: false,
             tray,
             quitting: false,
@@ -417,6 +420,8 @@ impl ThzipApp {
         self.tabs[self.active_tab] = current;
         self.active_tab = index;
         self.restore_active_tab(target);
+        // 预览窗口没有按标签页归档：切页后它的 EntryId 可能指向新页的别的条目。
+        self.preview = None;
         let name = self.tab_title(index);
         self.status = self.tr.tf(TextKey::TabSwitched, &[("name", &name)]);
     }
@@ -434,8 +439,11 @@ impl ThzipApp {
             self.reader = None;
             self.entries.clear();
             self.search.clear();
+            self.archive_dir.clear();
             self.selected.clear();
             self.last_selected = None;
+            self.comment = None;
+            self.preview = None;
             self.outcomes.clear();
             self.status = self.tr.t(TextKey::StatusReady).to_owned();
             return;
@@ -1690,6 +1698,17 @@ fn format_eta(seconds: f64) -> String {
 impl eframe::App for ThzipApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        // 窗口标题跟随当前标签页，任务栏和 Alt+Tab 里也能分辨。
+        let title = if self.archive_name.is_empty() {
+            "THzip-SpellArchive".to_owned()
+        } else {
+            format!("{} - THzip-SpellArchive", self.archive_name)
+        };
+        if title != self.window_title {
+            self.window_title = title.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
 
         // 记住窗口大小与位置；最大化/最小化时几何值不是用户意图，跳过以免覆盖。
         let (outer, inner, maximized, minimized) = ctx.input(|input| {

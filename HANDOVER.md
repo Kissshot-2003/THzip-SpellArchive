@@ -920,7 +920,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 ### P2 功能
 
 - 代码签名；Inno 脚本已就绪。
-- RAR 超大条目的性能与磁盘占用优化。
 
 ### 格式增强
 
@@ -999,7 +998,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - [ ] 输出 `.7z` 时出现“7z 参数”；选级别 9 + 字典 16 MiB 创建，`thzip list` 可读回
 - [ ] 追加 zip / 7z / tar.gz：原条目保留，重名失败，原包在失败时不变；加密 7z 拒绝追加
 - [ ] 确认 `%APPDATA%\THzip-SpellArchive\prefs.toml` 保存主题/语言/目录/排序键
-- [ ] 调整窗口大小后重启，主窗口保持上次尺寸（不恢复位置）
+- [ ] 调整窗口大小 / 位置 / 最大化后重启，主窗口保持上次几何状态
 - [ ] 快捷键：Ctrl+O 打开、Ctrl+E 解压、Ctrl+F 搜索、Ctrl+A 全选、Delete 删除、F2 重命名、F5 刷新
 - [ ] 点表头改排序后重启，排序方向保持
 - [ ] 拖拽归档与目录行为正确；多文件拖入时每个归档各开一个标签页

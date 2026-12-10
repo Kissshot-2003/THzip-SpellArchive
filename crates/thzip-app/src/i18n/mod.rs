@@ -337,6 +337,8 @@ pub enum TextKey {
     OpenedExternally,
     TempDirFailed,
     SavedPasswords,
+    PreviousEntry,
+    NextEntry,
 }
 
 impl TextKey {
@@ -623,6 +625,8 @@ impl TextKey {
         TextKey::OpenedExternally,
         TextKey::TempDirFailed,
         TextKey::SavedPasswords,
+        TextKey::PreviousEntry,
+        TextKey::NextEntry,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -908,6 +912,8 @@ impl TextKey {
             TextKey::OpenedExternally => "opened_externally",
             TextKey::TempDirFailed => "temp_dir_failed",
             TextKey::SavedPasswords => "saved_passwords",
+            TextKey::PreviousEntry => "previous_entry",
+            TextKey::NextEntry => "next_entry",
         }
     }
 }
@@ -1213,6 +1219,8 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::OpenedExternally => "已用默认程序打开：{name}",
             TextKey::TempDirFailed => "无法创建临时目录",
             TextKey::SavedPasswords => "已保存的密码",
+            TextKey::PreviousEntry => "上一项",
+            TextKey::NextEntry => "下一项",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1543,6 +1551,8 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::OpenedExternally => "Opened with default app: {name}",
             TextKey::TempDirFailed => "Could not create a temporary folder",
             TextKey::SavedPasswords => "Saved passwords",
+            TextKey::PreviousEntry => "Previous",
+            TextKey::NextEntry => "Next",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1875,6 +1885,8 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::OpenedExternally => "既定のアプリで開きました：{name}",
             TextKey::TempDirFailed => "一時フォルダーを作成できません",
             TextKey::SavedPasswords => "保存済みパスワード",
+            TextKey::PreviousEntry => "前へ",
+            TextKey::NextEntry => "次へ",
         },
     }
 }

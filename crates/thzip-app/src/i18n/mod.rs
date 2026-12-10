@@ -331,6 +331,11 @@ pub enum TextKey {
     FilterHint,
     CloseOtherTabs,
     CloseAllTabs,
+    OpenNested,
+    OpenWithDefault,
+    TaskExtractEntry,
+    OpenedExternally,
+    TempDirFailed,
 }
 
 impl TextKey {
@@ -611,6 +616,11 @@ impl TextKey {
         TextKey::FilterHint,
         TextKey::CloseOtherTabs,
         TextKey::CloseAllTabs,
+        TextKey::OpenNested,
+        TextKey::OpenWithDefault,
+        TextKey::TaskExtractEntry,
+        TextKey::OpenedExternally,
+        TextKey::TempDirFailed,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -890,6 +900,11 @@ impl TextKey {
             TextKey::FilterHint => "filter_hint",
             TextKey::CloseOtherTabs => "close_other_tabs",
             TextKey::CloseAllTabs => "close_all_tabs",
+            TextKey::OpenNested => "open_nested",
+            TextKey::OpenWithDefault => "open_with_default",
+            TextKey::TaskExtractEntry => "task_extract_entry",
+            TextKey::OpenedExternally => "opened_externally",
+            TextKey::TempDirFailed => "temp_dir_failed",
         }
     }
 }
@@ -1189,6 +1204,11 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::FilterHint => "过滤当前目录…",
             TextKey::CloseOtherTabs => "关闭其他标签页",
             TextKey::CloseAllTabs => "关闭全部标签页",
+            TextKey::OpenNested => "打开内层归档",
+            TextKey::OpenWithDefault => "用默认程序打开",
+            TextKey::TaskExtractEntry => "提取：{name}",
+            TextKey::OpenedExternally => "已用默认程序打开：{name}",
+            TextKey::TempDirFailed => "无法创建临时目录",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1513,6 +1533,11 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::FilterHint => "Filter this folder…",
             TextKey::CloseOtherTabs => "Close other tabs",
             TextKey::CloseAllTabs => "Close all tabs",
+            TextKey::OpenNested => "Open inner archive",
+            TextKey::OpenWithDefault => "Open with default app",
+            TextKey::TaskExtractEntry => "Extracting: {name}",
+            TextKey::OpenedExternally => "Opened with default app: {name}",
+            TextKey::TempDirFailed => "Could not create a temporary folder",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1839,6 +1864,11 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::FilterHint => "このフォルダーを絞り込む…",
             TextKey::CloseOtherTabs => "他のタブを閉じる",
             TextKey::CloseAllTabs => "すべてのタブを閉じる",
+            TextKey::OpenNested => "内側のアーカイブを開く",
+            TextKey::OpenWithDefault => "既定のアプリで開く",
+            TextKey::TaskExtractEntry => "展開中：{name}",
+            TextKey::OpenedExternally => "既定のアプリで開きました：{name}",
+            TextKey::TempDirFailed => "一時フォルダーを作成できません",
         },
     }
 }

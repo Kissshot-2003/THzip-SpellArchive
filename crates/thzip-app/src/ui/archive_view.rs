@@ -2,7 +2,9 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use thzip_core::types::Method;
 
-use crate::app::{RelocateMode, RowClick, SortKey, ThzipApp, select_row};
+use crate::app::{
+    EntryOpenIntent, RelocateMode, RowClick, SortKey, ThzipApp, looks_like_archive, select_row,
+};
 use crate::i18n::TextKey;
 use crate::theme::ResKey;
 use crate::ui::format_bytes;
@@ -21,6 +23,8 @@ const CRC_W: f32 = 82.0;
 enum MenuAction {
     Preview,
     Extract,
+    OpenNested,
+    OpenWith,
     Rename,
     Move,
     BatchRename,
@@ -58,6 +62,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let regex_rename_text = app.tr.t(TextKey::RegexRenameSelected);
     let preview_label = app.tr.t(TextKey::Preview);
     let extract_label = app.tr.t(TextKey::Extract);
+    let open_nested_label = app.tr.t(TextKey::OpenNested);
+    let open_with_label = app.tr.t(TextKey::OpenWithDefault);
     let copy_name_label = app.tr.t(TextKey::CopyName);
     let enter_folder_label = app.tr.t(TextKey::EnterFolder);
     let locate_folder_label = app.tr.t(TextKey::LocateInFolder);
@@ -641,6 +647,18 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                 menu_action = Some(MenuAction::Extract);
                                 ui.close();
                             }
+                            if single && !entry.kind.is_dir() {
+                                if looks_like_archive(&entry.display)
+                                    && ui.button(&open_nested_label).clicked()
+                                {
+                                    menu_action = Some(MenuAction::OpenNested);
+                                    ui.close();
+                                }
+                                if ui.button(&open_with_label).clicked() {
+                                    menu_action = Some(MenuAction::OpenWith);
+                                    ui.close();
+                                }
+                            }
                             if entry.kind.is_dir() {
                                 if ui.button(&enter_folder_label).clicked() {
                                     enter_dir = Some(
@@ -728,6 +746,16 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     }
                 }
                 Some(MenuAction::Extract) => app.begin_extract_dialog(),
+                Some(MenuAction::OpenNested) => {
+                    if let Some(index) = app.selected.iter().next().copied() {
+                        app.open_entry(index, EntryOpenIntent::OpenArchive);
+                    }
+                }
+                Some(MenuAction::OpenWith) => {
+                    if let Some(index) = app.selected.iter().next().copied() {
+                        app.open_entry(index, EntryOpenIntent::ShellOpen);
+                    }
+                }
                 Some(MenuAction::Rename) => relocate_rename = true,
                 Some(MenuAction::Move) => relocate_move = true,
                 Some(MenuAction::BatchRename) => relocate_batch = true,

@@ -176,6 +176,12 @@ pub enum TaskEvent {
         truncated: bool,
         failed: Option<FailReason>,
     },
+    /// 单个条目已解到磁盘；`path` 是最终路径，调用方可继续打开或交给默认程序。
+    EntryExtracted {
+        task: TaskId,
+        id: EntryId,
+        path: PathBuf,
+    },
     /// 归档重写完成（删除条目）。
     Rewritten {
         task: TaskId,

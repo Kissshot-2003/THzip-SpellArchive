@@ -85,6 +85,10 @@ pub struct ThzipApp {
     startup: Option<StartupRequest>,
     /// 归档重写任务：完成后需要重新打开该路径。
     pending_rewrite: Option<(TaskId, PathBuf)>,
+    /// 单条目提取任务：完成后按意图打开内层归档或交给默认程序。
+    pending_entry: Option<PendingEntry>,
+    /// 本次运行创建的嵌套提取临时目录；退出时清理，异常退出由启动清扫兜底。
+    nested_temps: Vec<PathBuf>,
 
     pub runner: TaskRunner,
     pub tasks: Vec<TaskView>,
@@ -191,6 +195,8 @@ impl ThzipApp {
             commands: CommandPaletteState::default(),
             startup: None,
             pending_rewrite: None,
+            pending_entry: None,
+            nested_temps: Vec::new(),
             runner: TaskRunner::new(2),
             tasks: Vec::new(),
             pending_password: None,
@@ -869,6 +875,59 @@ impl ThzipApp {
         self.push_task(handle, task_name);
     }
 
+    /// 单条目提取用的临时目录。前缀固定，启动清扫只删自己的目录。
+    fn nested_temp_dir() -> Option<PathBuf> {
+        let stamp = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            ".thzip-spellarchive.nested.{}.{}",
+            std::process::id(),
+            stamp
+        ));
+        std::fs::create_dir_all(&path).ok()?;
+        Some(path)
+    }
+
+    /// 提取单个条目：`OpenArchive` 提取后在应用内打开，`ShellOpen` 交给默认程序。
+    pub fn open_entry(&mut self, index: usize, intent: EntryOpenIntent) {
+        let Some(reader) = self.reader.clone() else {
+            return;
+        };
+        let Some(entry) = self.entries.get(index) else {
+            return;
+        };
+        let id = entry.id;
+        let name = entry.display.to_string();
+        let Some(temp) = Self::nested_temp_dir() else {
+            self.status = self.tr.t(TextKey::TempDirFailed).to_owned();
+            return;
+        };
+        let handle = self.runner.submit(TaskOp::ExtractEntry {
+            reader,
+            id,
+            target: temp.clone(),
+            limits: self.limits,
+        });
+        let task = handle.id;
+        let task_name = self.tr.tf(TextKey::TaskExtractEntry, &[("name", &name)]);
+        self.push_task(handle, task_name);
+        self.pending_entry = Some(PendingEntry {
+            task,
+            intent,
+            name,
+            temp: temp.clone(),
+        });
+        self.nested_temps.push(temp);
+    }
+
+    /// 删除一个本次运行创建的临时目录（失败留给启动清扫）。
+    fn discard_nested_temp(&mut self, temp: &PathBuf) {
+        let _ = std::fs::remove_dir_all(temp);
+        self.nested_temps.retain(|path| path != temp);
+    }
+
     /// 解压前预检：选目标目录、生成计划，交给确认弹窗。
     pub fn begin_extract_dialog(&mut self) {
         let start = self
@@ -1234,6 +1293,27 @@ impl ThzipApp {
                     }
                 }
             }
+            TaskEvent::EntryExtracted { task, path, .. } => {
+                let Some(pending) = self.pending_entry.take_if(|pending| pending.task == task)
+                else {
+                    return;
+                };
+                if let Some(view) = self.task_mut(task) {
+                    view.phase = TaskPhase::Done;
+                    view.progress = 1.0;
+                }
+                match pending.intent {
+                    EntryOpenIntent::OpenArchive => self.open_path(path, None),
+                    EntryOpenIntent::ShellOpen => {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg(&path)
+                            .spawn();
+                        self.status = self
+                            .tr
+                            .tf(TextKey::OpenedExternally, &[("name", &pending.name)]);
+                    }
+                }
+            }
             TaskEvent::Rewritten { task, path, report } => {
                 let summary = self.tr.tf(
                     TextKey::RewriteSummary,
@@ -1339,6 +1419,10 @@ impl ThzipApp {
                 self.next_theme_check = Instant::now();
             }
             TaskEvent::Failed { task, error } => {
+                // 单条目提取失败：临时目录立即回收，不留垃圾。
+                if let Some(pending) = self.pending_entry.take_if(|pending| pending.task == task) {
+                    self.discard_nested_temp(&pending.temp);
+                }
                 let task_text = task.to_string();
                 let error_text = error.to_string();
                 crate::logging::error_fields(
@@ -1700,6 +1784,17 @@ impl eframe::App for ThzipApp {
     fn on_exit(&mut self) {
         // 关闭窗口时可能还在 400ms 防抖窗口内，退出必须强制写一次。
         self.save_prefs();
+        // 先放掉归档句柄，Windows 才允许删除仍被内层归档占用的临时文件。
+        self.reader = None;
+        self.pending_extract = None;
+        for tab in &mut self.tabs {
+            tab.reader = None;
+        }
+        // 嵌套提取的临时目录退出即清；异常退出留给下次启动的清扫。
+        let temps = std::mem::take(&mut self.nested_temps);
+        for temp in temps {
+            let _ = std::fs::remove_dir_all(temp);
+        }
     }
 }
 
@@ -1708,6 +1803,24 @@ fn is_preview_image(name: &str) -> bool {
     [".png", ".jpg", ".jpeg", ".gif", ".bmp"]
         .iter()
         .any(|extension| name.ends_with(extension))
+}
+
+/// 按扩展名判断条目是否看起来是归档。
+///
+/// 只用于决定右键菜单要不要显示「打开内层归档」；真正的格式判定仍由
+/// backend 的 magic bytes 在提取后完成。
+pub(crate) fn looks_like_archive(name: &str) -> bool {
+    const EXTS: &[&str] = &[
+        "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
+        "lz4", "tlz4", "jar",
+    ];
+    let lower = name.to_ascii_lowercase();
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+    EXTS.iter().any(|ext| {
+        base.len() > ext.len()
+            && base.ends_with(ext)
+            && base.as_bytes()[base.len() - ext.len() - 1] == b'.'
+    })
 }
 
 fn file_name(path: &std::path::Path) -> String {

@@ -74,6 +74,18 @@ fn breadcrumbs_split_archive_paths() {
 }
 
 #[test]
+fn detects_archive_names_for_nested_open() {
+    use super::looks_like_archive;
+    assert!(looks_like_archive("inner.zip"));
+    assert!(looks_like_archive("dir/inner.7z"));
+    assert!(looks_like_archive("a.tar.gz"));
+    assert!(looks_like_archive("A.ZIP"));
+    assert!(!looks_like_archive("note.txt"));
+    assert!(!looks_like_archive("zip"));
+    assert!(!looks_like_archive("a.zipx"));
+}
+
+#[test]
 fn formats_task_eta_compactly() {
     use super::format_eta;
     assert_eq!(format_eta(3.4), "~0:03");

@@ -10,7 +10,7 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use crate::backend;
 use crate::error::{ArchiveError, FailReason};
 use crate::limits::Limits;
-use crate::plan::{DecisionTable, ExtractPlan, OverwritePolicy};
+use crate::plan::{DecisionTable, ExtractPlan, OverwritePolicy, PlanAction};
 use crate::reader::{ArchiveReader, ExtractSink};
 use crate::safety::{ExtractDirSink, MemorySink, VerifySink};
 use crate::secret::SecretString;
@@ -51,6 +51,14 @@ pub enum TaskOp {
         limits: Limits,
         max_bytes: u64,
     },
+    /// 把单个条目解到 `target` 目录；成功后发 `EntryExtracted`。
+    /// 用于「打开归档里的归档」「用默认程序打开条目」这类单文件流转。
+    ExtractEntry {
+        reader: SharedReader,
+        id: EntryId,
+        target: PathBuf,
+        limits: Limits,
+    },
     Pack {
         output: PathBuf,
         inputs: Vec<PathBuf>,
@@ -89,6 +97,7 @@ impl TaskOp {
             TaskOp::Rewrite { path, .. } => Some(path),
             TaskOp::InstallTheme { target, .. } => Some(target),
             TaskOp::Extract { plan, .. } => Some(&plan.root),
+            TaskOp::ExtractEntry { target, .. } => Some(target),
             _ => None,
         }
     }
@@ -552,6 +561,110 @@ fn run_task(
                     phase: TaskPhase::Done,
                 },
             );
+        }
+        TaskOp::ExtractEntry {
+            reader,
+            id,
+            target,
+            limits,
+        } => {
+            send(
+                tx,
+                TaskEvent::PhaseChanged {
+                    task,
+                    phase: TaskPhase::Planning,
+                },
+            );
+            let mut guard = lock_reader(&reader);
+            let plan = match guard.plan(&[id], &target, &limits) {
+                Ok(plan) => plan,
+                Err(err) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: err.reason(),
+                        },
+                    );
+                    return Ok(());
+                }
+            };
+            let Some(item) = plan.items.first() else {
+                send(
+                    tx,
+                    TaskEvent::Failed {
+                        task,
+                        error: FailReason::EntryMissing { id },
+                    },
+                );
+                return Ok(());
+            };
+            if let PlanAction::Reject(reason) = &item.action {
+                let reason = reason.clone();
+                send(
+                    tx,
+                    TaskEvent::Failed {
+                        task,
+                        error: reason,
+                    },
+                );
+                return Ok(());
+            }
+            let path = target.join(&item.rel_path);
+            send(
+                tx,
+                TaskEvent::Started {
+                    task,
+                    total_bytes: item.size,
+                    total_entries: 1,
+                },
+            );
+            send(
+                tx,
+                TaskEvent::PhaseChanged {
+                    task,
+                    phase: TaskPhase::Running,
+                },
+            );
+
+            let decisions = DecisionTable {
+                default: OverwritePolicy::Overwrite,
+                ..Default::default()
+            };
+            let sink =
+                ExtractDirSink::with_control(&plan, &decisions, limits, Some(cancel.clone()));
+            let mut sink = ProgressSink::new(sink, tx.clone(), task);
+            match guard.extract(&plan, &decisions, cancel, &mut sink) {
+                Ok(report) if report.failed.is_empty() => {
+                    send(tx, TaskEvent::EntryExtracted { task, id, path });
+                    send(
+                        tx,
+                        TaskEvent::PhaseChanged {
+                            task,
+                            phase: TaskPhase::Done,
+                        },
+                    );
+                }
+                Ok(report) => {
+                    let error = report
+                        .failed
+                        .first()
+                        .map(|(_, reason)| reason.clone())
+                        .unwrap_or_else(|| FailReason::EntryExtractFailed {
+                            detail: "nothing extracted".to_owned(),
+                        });
+                    send(tx, TaskEvent::Failed { task, error });
+                }
+                Err(err) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: err.reason(),
+                        },
+                    );
+                }
+            }
         }
         TaskOp::Pack {
             output,

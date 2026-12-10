@@ -259,6 +259,24 @@ pub enum RelocateMode {
     RegexRename,
 }
 
+/// 单条目提取后的去向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryOpenIntent {
+    /// 作为归档在应用内打开。
+    OpenArchive,
+    /// 交给系统默认程序。
+    ShellOpen,
+}
+
+/// 正在等待「提取单条目」任务完成的后续动作。
+pub struct PendingEntry {
+    pub task: TaskId,
+    pub intent: EntryOpenIntent,
+    pub name: String,
+    /// 提取用的临时目录；失败时立即删掉。
+    pub temp: PathBuf,
+}
+
 pub struct RelocateDialog {
     pub mode: RelocateMode,
     pub input: String,

@@ -5,7 +5,7 @@ use crate::i18n::TextKey;
 use crate::ui::thzip_progress;
 use thzip_core::task::TaskPhase;
 
-const SPEED_W: f32 = 92.0;
+const SPEED_W: f32 = 148.0;
 const STATUS_W: f32 = 116.0;
 const CANCEL_W: f32 = 30.0;
 const PAUSE_W: f32 = 30.0;
@@ -108,10 +108,14 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                         &palette,
                                     );
 
+                                    let speed = match &task.eta {
+                                        Some(eta) => format!("{} · {eta}", task.speed),
+                                        None => task.speed.clone(),
+                                    };
                                     ui.add_sized(
                                         [SPEED_W, 18.0],
                                         egui::Label::new(
-                                            egui::RichText::new(task.speed.clone())
+                                            egui::RichText::new(speed)
                                                 .size(12.0)
                                                 .color(palette.text_sub),
                                         )

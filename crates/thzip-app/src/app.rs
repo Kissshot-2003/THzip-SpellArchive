@@ -32,6 +32,8 @@ pub struct ThzipApp {
     pub themes: ThemeStore,
     pub locale: Locale,
     pub show_settings: bool,
+    /// 归档属性窗口是否打开。
+    pub show_properties: bool,
     pub show_first_run_hint: bool,
     pub close_to_tray: bool,
     pub remember_password: bool,
@@ -42,6 +44,10 @@ pub struct ThzipApp {
 
     pub dir: PathBuf,
     pub dir_items: Vec<DirItem>,
+    /// 文件浏览器的路径编辑框；None 表示只显示当前路径。
+    pub dir_edit: Option<String>,
+    /// 最近打开的归档，最新的在前。
+    pub recent_archives: Vec<PathBuf>,
 
     pub archive_name: String,
     pub archive_kind: Option<ArchiveKind>,
@@ -53,9 +59,13 @@ pub struct ThzipApp {
     pub comment: Option<String>,
     pub preview: Option<PreviewView>,
     pub search: String,
+    /// 归档内当前浏览目录（不带尾分隔符）；空串是根。
+    pub archive_dir: String,
     pub focus_search: bool,
     pub selected: std::collections::BTreeSet<usize>,
     pub last_selected: Option<usize>,
+    /// 键盘移动后要滚到的可见行位置；由归档表消费一次。
+    pub scroll_to_row: Option<usize>,
     pub sort_key: SortKey,
     pub sort_asc: bool,
     /// 最近一次解压/测试的异常条目，与当前标签页同步。
@@ -132,6 +142,7 @@ impl ThzipApp {
             themes,
             locale,
             show_settings: false,
+            show_properties: false,
             show_first_run_hint: prefs.show_hint,
             close_to_tray: prefs.close_to_tray,
             remember_password: prefs.remember_password,
@@ -141,6 +152,8 @@ impl ThzipApp {
             pack_templates: prefs.pack_templates.clone(),
             dir,
             dir_items: Vec::new(),
+            dir_edit: None,
+            recent_archives: prefs.recent_archives.iter().map(PathBuf::from).collect(),
             archive_name: String::new(),
             archive_kind: None,
             archive_path: None,
@@ -150,9 +163,11 @@ impl ThzipApp {
             comment: None,
             preview: None,
             search: String::new(),
+            archive_dir: String::new(),
             focus_search: false,
             selected: std::collections::BTreeSet::new(),
             last_selected: None,
+            scroll_to_row: None,
             sort_key: prefs
                 .sort_key
                 .as_deref()
@@ -333,6 +348,7 @@ impl ThzipApp {
             reader: self.reader.take(),
             entries: std::mem::take(&mut self.entries),
             search: std::mem::take(&mut self.search),
+            archive_dir: std::mem::take(&mut self.archive_dir),
             selected: std::mem::take(&mut self.selected),
             last_selected: self.last_selected.take(),
             comment: self.comment.take(),
@@ -347,6 +363,7 @@ impl ThzipApp {
         self.reader = tab.reader;
         self.entries = tab.entries;
         self.search = tab.search;
+        self.archive_dir = tab.archive_dir;
         self.selected = tab.selected;
         self.last_selected = tab.last_selected;
         self.comment = tab.comment;
@@ -549,6 +566,11 @@ impl ThzipApp {
             high_contrast: self.high_contrast,
             only_anomalies: self.only_anomalies,
             remember_password: self.remember_password,
+            recent_archives: self
+                .recent_archives
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
         }
     }
 
@@ -610,6 +632,56 @@ impl ThzipApp {
         let dir = self.dir.display().to_string();
         self.status = self.tr.tf(TextKey::DirectoryStatus, &[("path", &dir)]);
         self.touch_settings();
+    }
+
+    /// 最近打开列表的上限：再多的条目在菜单里也翻不完。
+    const RECENT_LIMIT: usize = 10;
+
+    /// 打开成功后把路径放到最近列表最前；重复路径只保留一份。
+    pub fn remember_recent(&mut self, path: PathBuf) {
+        self.recent_archives.retain(|recent| recent != &path);
+        self.recent_archives.insert(0, path);
+        self.recent_archives.truncate(Self::RECENT_LIMIT);
+        self.touch_settings();
+    }
+
+    pub fn clear_recent(&mut self) {
+        if self.recent_archives.is_empty() {
+            return;
+        }
+        self.recent_archives.clear();
+        self.touch_settings();
+    }
+
+    /// 进入归档内文件夹；空串回根目录。
+    ///
+    /// 切换目录后清空选择：否则选中集里会留着不在当前视图中的条目，
+    /// 后续解压/删除会作用到用户看不见的文件上。
+    pub fn enter_archive_dir(&mut self, dir: &str) {
+        let dir = dir.trim_matches(['/', '\\']);
+        if self.archive_dir == dir {
+            return;
+        }
+        self.archive_dir = dir.to_owned();
+        self.selected.clear();
+        self.last_selected = None;
+        self.scroll_to_row = Some(0);
+    }
+
+    /// 返回上一级目录。
+    pub fn archive_dir_up(&mut self) {
+        let parent = self
+            .archive_dir
+            .rsplit_once(['/', '\\'])
+            .map(|(parent, _)| parent)
+            .unwrap_or("");
+        let parent = parent.to_owned();
+        self.enter_archive_dir(&parent);
+    }
+
+    /// 面包屑各级：(显示名, 完整前缀)。
+    pub fn archive_dir_segments(&self) -> Vec<(String, String)> {
+        breadcrumbs(&self.archive_dir)
     }
 
     /// 工具栏 / 文件列表入口：弹原生文件对话框后启动后台打开任务。
@@ -746,11 +818,13 @@ impl ThzipApp {
         guard.apply_name_override(override_encoding);
         let entries = guard.entries().to_vec();
         self.entries = entries.clone();
+        // 名字变了，原来的目录前缀可能已不存在，回根目录。
+        self.archive_dir.clear();
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             tab.entries = entries;
         }
         if let Some(pending) = self.pending_extract.as_mut() {
-            let ids: Vec<_> = (0..self.entries.len() as u32).collect();
+            let ids: Vec<_> = self.entries.iter().map(|entry| entry.id).collect();
             if let Ok(plan) = guard.plan(&ids, &pending.target, &self.limits) {
                 pending.plan = plan;
                 pending.risk_acknowledged = false;
@@ -788,9 +862,13 @@ impl ThzipApp {
         };
 
         let ids: Vec<u32> = if self.selected.is_empty() {
-            (0..self.entries.len() as u32).collect()
+            self.entries.iter().map(|entry| entry.id).collect()
         } else {
-            self.selected.iter().map(|&index| index as u32).collect()
+            self.selected
+                .iter()
+                .filter_map(|&index| self.entries.get(index))
+                .map(|entry| entry.id)
+                .collect()
         };
         let name = self.archive_name.clone();
         let handle = self.runner.submit(TaskOp::Plan {
@@ -832,7 +910,12 @@ impl ThzipApp {
             return;
         }
 
-        let remove: Vec<u32> = self.selected.iter().map(|&index| index as u32).collect();
+        let remove: Vec<u32> = self
+            .selected
+            .iter()
+            .filter_map(|&index| self.entries.get(index))
+            .map(|entry| entry.id)
+            .collect();
         // 释放文件句柄，Windows 才能在任务最后由 ReplaceFileW 原子替换。
         self.reader = None;
         let name = self.archive_name.clone();
@@ -897,6 +980,7 @@ impl ThzipApp {
             phase: TaskPhase::Pending,
             progress: 0.0,
             speed: String::new(),
+            eta: None,
             written: 0,
             total: 0,
             detail: None,
@@ -932,10 +1016,12 @@ impl ThzipApp {
                 self.archive_name = file_name(&path);
                 self.archive_kind = Some(kind);
                 self.archive_path = Some(path.clone());
+                self.remember_recent(path.clone());
                 self.reader = Some(reader);
                 self.entries = entries.to_vec();
                 self.comment = comment;
                 self.search.clear();
+                self.archive_dir.clear();
                 self.selected.clear();
                 self.last_selected = None;
                 self.outcomes.clear();
@@ -1264,6 +1350,7 @@ impl ThzipApp {
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if self.show_settings
             || self.show_pack
+            || self.show_properties
             || self.pending_password.is_some()
             || self.pending_extract.is_some()
             || self.relocate.is_some()
@@ -1272,9 +1359,14 @@ impl ThzipApp {
             return;
         }
         let typing = ctx.text_edit_focused();
+        // 有控件持有键盘焦点时把 Enter 让给它（按钮激活、下拉确认等）。
+        let enter_is_free = ctx.memory(|memory| memory.focused().is_none());
         let (mut open, mut extract, mut pack, mut test, mut search) =
             (false, false, false, false, false);
         let (mut select_all, mut delete, mut rename, mut refresh) = (false, false, false, false);
+        let (mut copy, mut preview) = (false, false);
+        let (mut close_tab, mut next_tab, mut prev_tab) = (false, false, false);
+        let mut nav: Option<(RowMove, bool)> = None;
         let mut palette = false;
         ctx.input_mut(|input| {
             open = input.consume_key(egui::Modifiers::COMMAND, egui::Key::O);
@@ -1286,11 +1378,63 @@ impl ThzipApp {
             palette = input.consume_key(egui::Modifiers::COMMAND, egui::Key::K);
             if !typing {
                 select_all = input.consume_key(egui::Modifiers::COMMAND, egui::Key::A);
+                copy = input.consume_key(egui::Modifiers::COMMAND, egui::Key::C);
                 delete = input.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
                 rename = input.consume_key(egui::Modifiers::NONE, egui::Key::F2);
                 refresh = input.consume_key(egui::Modifiers::NONE, egui::Key::F5);
+                // 标签页操作与浏览器 / 主流归档工具一致：Ctrl+W 关闭，Ctrl+Tab 轮换。
+                close_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::W);
+                next_tab = input.consume_key(egui::Modifiers::COMMAND, egui::Key::Tab);
+                prev_tab = input.consume_key(
+                    egui::Modifiers {
+                        shift: true,
+                        ..egui::Modifiers::COMMAND
+                    },
+                    egui::Key::Tab,
+                );
+
+                // 列表键盘导航：方向键移动光标，Shift 连选，Home/End/PageUp/PageDown 跳转。
+                // 只在没有文本框抢焦点时接管，输入法组合期间也不会误触。
+                let extend = input.modifiers.shift;
+                for (key, step) in [
+                    (egui::Key::ArrowUp, RowMove::Up),
+                    (egui::Key::ArrowDown, RowMove::Down),
+                    (egui::Key::Home, RowMove::Home),
+                    (egui::Key::End, RowMove::End),
+                    (egui::Key::PageUp, RowMove::PageUp),
+                    (egui::Key::PageDown, RowMove::PageDown),
+                ] {
+                    if input.key_pressed(key) {
+                        nav = Some((step, extend));
+                    }
+                }
+                // 有控件持有键盘焦点时把 Enter 让给它（按钮激活、下拉确认等）。
+                if enter_is_free && input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+                    preview = true;
+                }
             }
         });
+
+        if let Some((step, extend)) = nav {
+            let rows = self.filtered_entries();
+            self.scroll_to_row = move_selection(
+                &mut self.selected,
+                &mut self.last_selected,
+                &rows,
+                step,
+                extend,
+            );
+        }
+        if preview
+            && let Some(index) = self
+                .last_selected
+                .or_else(|| self.selected.iter().next().copied())
+        {
+            self.preview_entry(index);
+        }
+        if copy {
+            self.copy_selected_names(ctx);
+        }
 
         if palette {
             self.open_command_palette();
@@ -1324,6 +1468,13 @@ impl ThzipApp {
         if refresh {
             self.refresh_dir();
         }
+        if close_tab {
+            self.close_tab(self.active_tab);
+        } else if next_tab && self.tab_count() > 1 {
+            self.activate_tab((self.active_tab + 1) % self.tab_count());
+        } else if prev_tab && self.tab_count() > 1 {
+            self.activate_tab((self.active_tab + self.tab_count() - 1) % self.tab_count());
+        }
     }
 
     pub fn tick(&mut self) {
@@ -1334,6 +1485,7 @@ impl ThzipApp {
         let now = Instant::now();
         for task in &mut self.tasks {
             if !matches!(task.phase, TaskPhase::Running) {
+                task.eta = None;
                 continue;
             }
             let elapsed = now.duration_since(task.last_sample).as_secs_f64();
@@ -1345,10 +1497,23 @@ impl ThzipApp {
                 } else {
                     String::new()
                 };
+                task.eta = (bps > 0.0 && task.total > task.written)
+                    .then(|| format_eta((task.total - task.written) as f64 / bps));
                 task.last_bytes = task.written;
                 task.last_sample = now;
             }
         }
+    }
+}
+
+/// 把估算秒数写成紧凑的 `~m:ss` / `~h:mm:ss`；不引入语言相关单位。
+fn format_eta(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    let (hours, minutes, secs) = (total / 3600, (total % 3600) / 60, total % 60);
+    if hours > 0 {
+        format!("~{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("~{minutes}:{secs:02}")
     }
 }
 

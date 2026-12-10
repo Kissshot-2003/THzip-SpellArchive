@@ -7,7 +7,7 @@ use thzip_core::safety::write_atomic;
 use crate::limit_fields::{LimitField, normalize};
 
 /// 当前配置 schema。新增字段时递增，并在 `load` 里补迁移。
-pub const CURRENT_SCHEMA: u32 = 6;
+pub const CURRENT_SCHEMA: u32 = 7;
 
 /// 打包任务模板：只保存格式与压缩参数，绝不保存密码。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -140,6 +140,8 @@ pub struct Prefs {
     pub only_anomalies: bool,
     /// 用 DPAPI 加密保存最近一次输入的密码；默认关闭。
     pub remember_password: bool,
+    /// 最近打开的归档路径，最新的在前；只用于菜单，不做自动打开。
+    pub recent_archives: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -163,6 +165,7 @@ impl Default for Prefs {
             high_contrast: false,
             only_anomalies: false,
             remember_password: false,
+            recent_archives: Vec::new(),
         }
     }
 }
@@ -364,7 +367,18 @@ mod tests {
         assert!(!prefs.high_contrast);
         assert!(!prefs.only_anomalies);
         assert!(!prefs.remember_password);
+        assert!(prefs.recent_archives.is_empty());
         assert_eq!(prefs.schema, super::CURRENT_SCHEMA);
+    }
+
+    #[test]
+    fn parses_recent_archives() {
+        let prefs: Prefs =
+            toml::from_str("recent_archives = [\"C:/work/a.zip\", \"D:/backup/b.7z\"]\n").unwrap();
+        assert_eq!(
+            prefs.recent_archives,
+            vec!["C:/work/a.zip".to_owned(), "D:/backup/b.7z".to_owned()]
+        );
     }
 
     #[test]

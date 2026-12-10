@@ -2,7 +2,7 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 use thzip_core::types::Method;
 
-use crate::app::{RelocateMode, SortKey, ThzipApp};
+use crate::app::{RelocateMode, RowClick, SortKey, ThzipApp, select_row};
 use crate::i18n::TextKey;
 use crate::theme::ResKey;
 use crate::ui::format_bytes;
@@ -15,6 +15,21 @@ const RATIO_W: f32 = 68.0;
 const METHOD_W: f32 = 80.0;
 const TIME_W: f32 = 126.0;
 const CRC_W: f32 = 82.0;
+
+/// 右键菜单里的一次性动作；表格闭包只记录，循环结束后统一执行。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuAction {
+    Preview,
+    Extract,
+    Rename,
+    Move,
+    BatchRename,
+    RegexRename,
+    Delete,
+    SelectAll,
+    ClearSelection,
+    Properties,
+}
 
 pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let palette = app.themes.palette();
@@ -41,6 +56,13 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let move_selected_text = app.tr.t(TextKey::MoveSelected);
     let batch_rename_text = app.tr.t(TextKey::BatchRenameSelected);
     let regex_rename_text = app.tr.t(TextKey::RegexRenameSelected);
+    let preview_label = app.tr.t(TextKey::Preview);
+    let extract_label = app.tr.t(TextKey::Extract);
+    let copy_name_label = app.tr.t(TextKey::CopyName);
+    let enter_folder_label = app.tr.t(TextKey::EnterFolder);
+    let locate_folder_label = app.tr.t(TextKey::LocateInFolder);
+    let properties_label = app.tr.t(TextKey::Properties);
+    let go_up = app.tr.t(TextKey::GoUp);
     let col_name = app.tr.t(TextKey::ColName);
     let col_size = app.tr.t(TextKey::ColSize);
     let col_packed = app.tr.t(TextKey::ColPacked);
@@ -92,6 +114,13 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         .show(ui, |ui| {
                             ui.label(egui::RichText::new(kind).size(11.0).color(palette.accent));
                         });
+                    if ui
+                        .small_button("ⓘ")
+                        .on_hover_text(&properties_label)
+                        .clicked()
+                    {
+                        app.show_properties = true;
+                    }
                     if let Some(text) = &comment {
                         egui::Frame::default()
                             .fill(palette.warning.gamma_multiply(0.18))
@@ -124,6 +153,24 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         }
                     });
                 });
+                // 归档内目录导航：面包屑 + 上级按钮，进入子目录后才能用。
+                if !app.archive_dir.is_empty() {
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("↑").on_hover_text(&go_up).clicked() {
+                            app.archive_dir_up();
+                        }
+                        if ui.link(&app.archive_name).clicked() {
+                            app.enter_archive_dir("");
+                        }
+                        for (label, prefix) in app.archive_dir_segments() {
+                            ui.label("›");
+                            if ui.link(label).clicked() {
+                                app.enter_archive_dir(&prefix);
+                            }
+                        }
+                    });
+                }
                 if !app.entries.is_empty() {
                     ui.add_space(10.0);
                     ui.horizontal_wrapped(|ui| {
@@ -144,7 +191,6 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         }
                         if !app.selected.is_empty() {
                             ui.separator();
-                            let preview_label = app.tr.t(TextKey::Preview);
                             if app.selected.len() == 1 && ui.button(&preview_label).clicked() {
                                 preview_selected = true;
                             }
@@ -260,6 +306,37 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                             {
                                                 app.open_archive_dialog();
                                             }
+                                            // 空状态是“最近打开”最容易被看到的地方：最多列 5 条。
+                                            if !app.recent_archives.is_empty() {
+                                                ui.add_space(12.0);
+                                                let label = app.tr.t(TextKey::RecentArchives);
+                                                ui.label(
+                                                    egui::RichText::new(label)
+                                                        .size(11.0)
+                                                        .color(palette.text_sub),
+                                                );
+                                                let mut picked = None;
+                                                for path in app.recent_archives.iter().take(5) {
+                                                    let name = path
+                                                        .file_name()
+                                                        .map(|name| {
+                                                            name.to_string_lossy().into_owned()
+                                                        })
+                                                        .unwrap_or_else(|| {
+                                                            path.display().to_string()
+                                                        });
+                                                    if ui
+                                                        .link(name)
+                                                        .on_hover_text(path.display().to_string())
+                                                        .clicked()
+                                                    {
+                                                        picked = Some(path.clone());
+                                                    }
+                                                }
+                                                if let Some(path) = picked {
+                                                    app.open_path(path, None);
+                                                }
+                                            }
                                         }
                                     });
                                 });
@@ -276,7 +353,10 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 .themes
                 .texture(ResKey::IconArchiveEncrypted)
                 .map(|tex| tex.id());
-            let mut clicked = None;
+            let mut row_click: Option<(RowClick, usize)> = None;
+            let mut row_right_click: Option<usize> = None;
+            let mut menu_action: Option<MenuAction> = None;
+            let mut enter_dir: Option<String> = None;
             let mut preview_index = None;
             let mut header_click = None;
 
@@ -309,6 +389,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     })
                     .unwrap_or(default_widths)
             };
+            // 修饰键在同一帧内不变，进表前读一次，避免在行闭包里再借 ui。
+            let modifiers = ui.input(|input| input.modifiers);
             let mut builder = TableBuilder::new(ui)
                 .id_salt(if compact {
                     "archive_table_compact"
@@ -317,6 +399,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 })
                 .striped(true)
                 .resizable(true)
+                .sense(egui::Sense::click())
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .column(
                     Column::initial(widths[0])
@@ -325,6 +408,10 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 );
             for width in &widths[1..] {
                 builder = builder.column(Column::initial(*width).clip(true));
+            }
+            // 键盘移动后把目标行滚进视野；只消费一次，鼠标滚动不受影响。
+            if let Some(scroll) = app.scroll_to_row.take() {
+                builder = builder.scroll_to_row(scroll, Some(egui::Align::Center));
             }
             let table = builder.column(Column::remainder().clip(true)).header(
                 32.0,
@@ -409,7 +496,6 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         let guard = thzip_core::safety::guard_display(&entry.display);
                         row.set_selected(selected);
 
-                        let mut row_clicked = false;
                         row.col(|ui| {
                             let icon_id = if entry.kind.is_dir() {
                                 folder_icon
@@ -455,17 +541,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                 ui.label(egui::RichText::new("⚠").color(palette.warning))
                                     .on_hover_text(reason);
                             }
-                            let response = ui.selectable_label(selected, guard.text.clone());
-                            if response.clicked() {
-                                row_clicked = true;
-                            }
-                            if response.double_clicked() {
-                                preview_index = Some(index);
-                            }
+                            ui.label(guard.text.clone());
                         });
-                        if row_clicked {
-                            clicked = Some((index, row.index()));
-                        }
 
                         row.col(|ui| {
                             ui.label(format_bytes(entry.size));
@@ -521,15 +598,151 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                     .on_hover_text(&spoofed_hint);
                             }
                         });
+
+                        // 整行响应：单击选择、双击预览、右键菜单。
+                        // 修饰键在点击发生的同一帧读取，和资源管理器的语义一致。
+                        let response = row.response();
+                        if response.clicked() {
+                            let click = if modifiers.shift {
+                                RowClick::Range
+                            } else if modifiers.command || modifiers.ctrl {
+                                RowClick::Toggle
+                            } else {
+                                RowClick::Plain
+                            };
+                            row_click = Some((click, index));
+                        }
+                        if response.secondary_clicked() {
+                            row_right_click = Some(index);
+                        }
+                        if response.double_clicked() {
+                            if entry.kind.is_dir() {
+                                enter_dir =
+                                    Some(entry.display.trim_end_matches(['/', '\\']).to_owned());
+                            } else {
+                                preview_index = Some(index);
+                            }
+                        }
+
+                        // 右键还没落选中时，菜单按“将只选中这一行”来启用项目，
+                        // 避免第一帧出现一堆禁用项。
+                        let effective = if app.selected.contains(&index) {
+                            app.selected.len()
+                        } else {
+                            1
+                        };
+                        let single = effective == 1;
+                        response.context_menu(|ui| {
+                            if single && !entry.kind.is_dir() && ui.button(&preview_label).clicked() {
+                                menu_action = Some(MenuAction::Preview);
+                                ui.close();
+                            }
+                            if ui.button(&extract_label).clicked() {
+                                menu_action = Some(MenuAction::Extract);
+                                ui.close();
+                            }
+                            if entry.kind.is_dir() {
+                                if ui.button(&enter_folder_label).clicked() {
+                                    enter_dir = Some(
+                                        entry.display.trim_end_matches(['/', '\\']).to_owned(),
+                                    );
+                                    ui.close();
+                                }
+                            } else if let Some((parent, _)) =
+                                entry.display.rsplit_once(['/', '\\'])
+                                && ui.button(&locate_folder_label).clicked()
+                            {
+                                enter_dir = Some(parent.to_owned());
+                                ui.close();
+                            }
+                            ui.separator();
+                            if single && ui.button(&rename_selected_text).clicked() {
+                                menu_action = Some(MenuAction::Rename);
+                                ui.close();
+                            }
+                            if ui.button(&move_selected_text).clicked() {
+                                menu_action = Some(MenuAction::Move);
+                                ui.close();
+                            }
+                            if effective >= 2 && ui.button(&batch_rename_text).clicked() {
+                                menu_action = Some(MenuAction::BatchRename);
+                                ui.close();
+                            }
+                            if effective >= 2 && ui.button(&regex_rename_text).clicked() {
+                                menu_action = Some(MenuAction::RegexRename);
+                                ui.close();
+                            }
+                            if ui.button(&delete_selected_text).clicked() {
+                                menu_action = Some(MenuAction::Delete);
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button(&copy_name_label).clicked() {
+                                let mut targets: Vec<usize> = if app.selected.contains(&index) {
+                                    app.selected.iter().copied().collect()
+                                } else {
+                                    vec![index]
+                                };
+                                targets.sort_unstable();
+                                let text = targets
+                                    .iter()
+                                    .filter_map(|&target| entries.get(target))
+                                    .map(|entry| entry.display.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("\r\n");
+                                ui.ctx().copy_text(text);
+                                ui.close();
+                            }
+                            if ui.button(&properties_label).clicked() {
+                                menu_action = Some(MenuAction::Properties);
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button(&select_all).clicked() {
+                                menu_action = Some(MenuAction::SelectAll);
+                                ui.close();
+                            }
+                            if ui.button(&clear_selection).clicked() {
+                                menu_action = Some(MenuAction::ClearSelection);
+                                ui.close();
+                            }
+                        });
                     });
                 });
 
-            if let Some((index, _)) = clicked {
-                // Player 模型：单击即切换该行，不区分 Ctrl/Shift。
-                if !app.selected.remove(&index) {
-                    app.selected.insert(index);
-                }
+            if let Some((click, index)) = row_click {
+                select_row(&mut app.selected, &mut app.last_selected, &rows, index, click);
+            }
+            if let Some(index) = row_right_click
+                && !app.selected.contains(&index)
+            {
+                // 右键未选中的行：先把它变成唯一选中项，与资源管理器一致。
+                app.selected.clear();
+                app.selected.insert(index);
                 app.last_selected = Some(index);
+            }
+            match menu_action {
+                Some(MenuAction::Preview) => {
+                    if let Some(index) = app.selected.iter().next().copied() {
+                        app.preview_entry(index);
+                    }
+                }
+                Some(MenuAction::Extract) => app.begin_extract_dialog(),
+                Some(MenuAction::Rename) => relocate_rename = true,
+                Some(MenuAction::Move) => relocate_move = true,
+                Some(MenuAction::BatchRename) => relocate_batch = true,
+                Some(MenuAction::RegexRename) => relocate_regex = true,
+                Some(MenuAction::Delete) => delete_selected = true,
+                Some(MenuAction::SelectAll) => app.select_all_filtered(),
+                Some(MenuAction::ClearSelection) => {
+                    app.selected.clear();
+                    app.last_selected = None;
+                }
+                Some(MenuAction::Properties) => app.show_properties = true,
+                None => {}
+            }
+            if let Some(dir) = enter_dir {
+                app.enter_archive_dir(&dir);
             }
 
             // 列宽只在非紧凑布局下持久化；紧凑布局是按窗口宽度算出来的临时值。

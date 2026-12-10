@@ -72,7 +72,7 @@ cargo run -p thzip-cli -- extract <归档> <目录>   # 安全解压（--force �
 cargo run -p thzip-cli -- pack <输出> <输入...>   # 格式由扩展名决定
 # sniff / list / test / extract / pack 都支持 --json，输出单行机读结果
 
-cargo test --workspace                           # 235 个单元 / 集成 / 归档格式用例
+cargo test --workspace                           # 243 个单元 / 集成 / 归档格式用例
 cargo bench -p thzip-core                        # 格式嗅探 / 10k 列表 / 解压 / 7z 打包基准
 cargo build --release -p thzip-app --no-default-features   # 精简版：省掉屏幕阅读器与 SVG 文字
 ```
@@ -135,8 +135,8 @@ exe 同目录存在 `portable.flag` 或 `themes/` 时自动进入便携模式：
 | tar 家族写 | **可用**：tar / tar.gz / tar.bz2 / tar.xz / tar.zst / tar.lz4，原子替换；追加为解包重建 |
 | CLI | `sniff` / `list` / `test` / `extract`（含 --force/--rename/--number）、`pack`（zip 可选 --method bzip2/zstd；7z 可选 --7z-level/--7z-dict；--append 支持 zip / 7z / tar 家族）；全部支持 `--json` 机读输出 |
 | 任务线程池 | **可用**：2 条后台 worker、`crossbeam-channel` 有界操作队列（1024，提交超时 5 s）、同路径写操作自动串行、进度节流、取消、暂停/继续、panic 兜底 |
-| GUI | **可用**：多标签页、打开任意支持格式、后台预检、解压/测试/取消、创建 zip/7z/tar（zip 可选 BZip2/Zstd 与归档注释、7z 可选级别/字典）、追加 zip / 7z / tar 家族、AES-256、打包任务模板、后台主题包导入与导出、预览（双击或工具栏按钮；文本 / PNG / JPEG / GIF / BMP）、多选与表头排序、删除选中条目、重命名/移动/批量改名模板与正则替换改名（目录自动带上子项）、冲突跳过/覆盖/改名/自动编号；中英文全量界面（含对话框、状态栏、任务与右键菜单） |
-| 桌面集成 | **可用**：设置持久化（schema 5，含排序键、窗口大小与打包模板）、便携模式、关闭到托盘开关、多文件拖拽多标签页、单实例转交、本地化托盘菜单、资源管理器右键菜单（按归档扩展名注册，只在归档文件上出现；多选批量传参；文件夹与文件夹空白处均可添加到 zip；可一键恢复 Win10 经典右键菜单），主题热重载、常用快捷键（Ctrl+O/E/P/T/F、Delete、F2、F5）、命令面板、窗口位置记忆（离屏回落主屏）、DPAPI 记住密码、动效与高对比度开关 |
+| GUI | **可用**：多标签页、打开任意支持格式、后台预检、解压/测试/取消、创建 zip/7z/tar（zip 可选 BZip2/Zstd 与归档注释、7z 可选级别/字典）、追加 zip / 7z / tar 家族、AES-256、打包任务模板、后台主题包导入与导出、预览（双击或工具栏按钮；文本 / PNG / JPEG / GIF / BMP）、多选与表头排序（标准单击 / Ctrl / Shift 语义，方向键、Home / End / PageUp / PageDown 导航，Enter 预览，Ctrl+C 复制名称）、归档内文件夹面包屑导航、条目右键菜单（预览 / 解压 / 改名 / 移动 / 批量与正则改名 / 删除 / 复制 / 属性）、最近打开列表、归档属性窗口、删除选中条目、重命名/移动/批量改名模板与正则替换改名（目录自动带上子项）、冲突跳过/覆盖/改名/自动编号；中英日全量界面（含对话框、状态栏、任务与右键菜单） |
+| 桌面集成 | **可用**：设置持久化（schema 7，含排序键、窗口大小与位置、列宽、最近打开、打包模板）、便携模式、关闭到托盘开关、多文件拖拽多标签页、单实例转交、本地化托盘菜单、资源管理器右键菜单（按归档扩展名注册，只在归档文件上出现；多选批量传参；文件夹与文件夹空白处均可添加到 zip；可一键恢复 Win10 经典右键菜单），主题热重载、常用快捷键（Ctrl+O/E/P/T/F/K/W、Ctrl+Tab、Ctrl+C、Delete、F2、F5）、命令面板、窗口位置记忆（离屏回落主屏）、DPAPI 记住密码、动效与高对比度开关 |
 | 日志 | `%APPDATA%\THzip-SpellArchive\thzip-spellarchive.log`（便携模式为 `<exe>\config\`；级别/模块 + `key=value` 结构化字段，5 MiB 轮转）+ panic hook |
 | 主题引擎 | 可扫描 `themes/*/theme.toml`，按需载入 PNG/SVG 纹理与配色、九宫格背景、主题粒子；缺资源回退内置主题 |
 | 字体 | 内嵌 Noto Sans SC 子集（OFL，约 2.3 MiB）；生僻字回退系统 CJK 字体 |

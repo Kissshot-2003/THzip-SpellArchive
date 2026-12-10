@@ -8,6 +8,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let palette = app.themes.palette();
     let local_files = app.tr.t(TextKey::LocalFiles);
     let go_up = app.tr.t(TextKey::GoUp);
+    let refresh = app.tr.t(TextKey::Refresh);
+    let open_in_explorer = app.tr.t(TextKey::OpenInExplorer);
     let dir_label = app.dir.display().to_string();
     let count_text = app.tr.tf(
         TextKey::ItemCount,
@@ -21,6 +23,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
 
     let folder_icon = app.themes.texture(ResKey::IconFolder).map(|tex| tex.id());
     let file_icon = app.themes.texture(ResKey::IconFile).map(|tex| tex.id());
+    // 固定 Id：进入编辑态的那一帧直接请求焦点，不必维护额外的“首次”标志。
+    let edit_id = egui::Id::unique("file_browser_path_edit");
 
     egui::Panel::left("file_browser")
         .resizable(true)
@@ -45,6 +49,14 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     if ui.button("↑").on_hover_text(go_up).clicked() {
                         app.up_dir();
                     }
+                    if ui.button("⟳").on_hover_text(refresh).clicked() {
+                        app.refresh_dir();
+                    }
+                    if ui.button("↗").on_hover_text(open_in_explorer).clicked() {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .arg(&app.dir)
+                            .spawn();
+                    }
                 });
             });
             ui.add_space(10.0);
@@ -54,16 +66,45 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::symmetric(9, 7))
                 .show(ui, |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), 18.0],
-                        egui::Label::new(
-                            egui::RichText::new(&dir_label)
-                                .size(11.0)
-                                .color(palette.text_sub),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(&dir_label);
+                    if let Some(mut text) = app.dir_edit.take() {
+                        let response = ui.add_sized(
+                            [ui.available_width(), 18.0],
+                            egui::TextEdit::singleline(&mut text)
+                                .id(edit_id)
+                                .desired_width(f32::INFINITY),
+                        );
+                        // 回车提交、Esc 放弃；无效路径留在编辑态，方便直接改。
+                        let submitted = response.lost_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                        let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                        if submitted {
+                            let path = std::path::PathBuf::from(text.trim());
+                            if path.is_dir() {
+                                app.navigate(path);
+                            } else {
+                                app.status =
+                                    app.tr.tf(TextKey::DirectoryNotFound, &[("path", &text)]);
+                                app.dir_edit = Some(text);
+                            }
+                        } else if !cancelled {
+                            app.dir_edit = Some(text);
+                        }
+                    } else {
+                        let response = ui.add_sized(
+                            [ui.available_width(), 18.0],
+                            egui::Label::new(
+                                egui::RichText::new(&dir_label)
+                                    .size(11.0)
+                                    .color(palette.text_sub),
+                            )
+                            .truncate()
+                            .sense(egui::Sense::click()),
+                        );
+                        if response.on_hover_text(&dir_label).clicked() {
+                            app.dir_edit = Some(dir_label.clone());
+                            ui.memory_mut(|memory| memory.request_focus(edit_id));
+                        }
+                    }
                 });
             ui.add_space(10.0);
 

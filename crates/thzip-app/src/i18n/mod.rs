@@ -339,6 +339,15 @@ pub enum TextKey {
     SavedPasswords,
     PreviousEntry,
     NextEntry,
+    ExtractHere,
+    ExtractToFolder,
+    FlatView,
+    ColumnsMenu,
+    CopyCliCommand,
+    CliCommandCopied,
+    RestoreSession,
+    ArchiveReloaded,
+    HexPreview,
 }
 
 impl TextKey {
@@ -627,6 +636,15 @@ impl TextKey {
         TextKey::SavedPasswords,
         TextKey::PreviousEntry,
         TextKey::NextEntry,
+        TextKey::ExtractHere,
+        TextKey::ExtractToFolder,
+        TextKey::FlatView,
+        TextKey::ColumnsMenu,
+        TextKey::CopyCliCommand,
+        TextKey::CliCommandCopied,
+        TextKey::RestoreSession,
+        TextKey::ArchiveReloaded,
+        TextKey::HexPreview,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -914,6 +932,15 @@ impl TextKey {
             TextKey::SavedPasswords => "saved_passwords",
             TextKey::PreviousEntry => "previous_entry",
             TextKey::NextEntry => "next_entry",
+            TextKey::ExtractHere => "extract_here",
+            TextKey::ExtractToFolder => "extract_to_folder",
+            TextKey::FlatView => "flat_view",
+            TextKey::ColumnsMenu => "columns",
+            TextKey::CopyCliCommand => "copy_cli_command",
+            TextKey::CliCommandCopied => "cli_command_copied",
+            TextKey::RestoreSession => "restore_session",
+            TextKey::ArchiveReloaded => "archive_reloaded",
+            TextKey::HexPreview => "hex_preview",
         }
     }
 }
@@ -1221,6 +1248,15 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::SavedPasswords => "已保存的密码",
             TextKey::PreviousEntry => "上一项",
             TextKey::NextEntry => "下一项",
+            TextKey::ExtractHere => "解压到当前文件夹",
+            TextKey::ExtractToFolder => "解压到同名文件夹",
+            TextKey::FlatView => "扁平视图",
+            TextKey::ColumnsMenu => "列",
+            TextKey::CopyCliCommand => "复制 CLI 命令",
+            TextKey::CliCommandCopied => "已复制 CLI 命令",
+            TextKey::RestoreSession => "启动时恢复上次的标签页",
+            TextKey::ArchiveReloaded => "归档在磁盘上已更改，已重新加载",
+            TextKey::HexPreview => "十六进制预览",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1553,6 +1589,15 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::SavedPasswords => "Saved passwords",
             TextKey::PreviousEntry => "Previous",
             TextKey::NextEntry => "Next",
+            TextKey::ExtractHere => "Extract here",
+            TextKey::ExtractToFolder => "Extract to folder",
+            TextKey::FlatView => "Flat view",
+            TextKey::ColumnsMenu => "Columns",
+            TextKey::CopyCliCommand => "Copy CLI command",
+            TextKey::CliCommandCopied => "CLI command copied",
+            TextKey::RestoreSession => "Restore tabs on startup",
+            TextKey::ArchiveReloaded => "Archive changed on disk, reloaded",
+            TextKey::HexPreview => "Hex preview",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1887,6 +1932,15 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::SavedPasswords => "保存済みパスワード",
             TextKey::PreviousEntry => "前へ",
             TextKey::NextEntry => "次へ",
+            TextKey::ExtractHere => "ここに展開",
+            TextKey::ExtractToFolder => "同名フォルダに展開",
+            TextKey::FlatView => "フラット表示",
+            TextKey::ColumnsMenu => "列",
+            TextKey::CopyCliCommand => "CLI コマンドをコピー",
+            TextKey::CliCommandCopied => "CLI コマンドをコピーしました",
+            TextKey::RestoreSession => "起動時に前回のタブを復元",
+            TextKey::ArchiveReloaded => "アーカイブが変更されたため再読み込みしました",
+            TextKey::HexPreview => "16 進プレビュー",
         },
     }
 }

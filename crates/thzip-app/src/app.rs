@@ -41,6 +41,12 @@ pub struct ThzipApp {
     pub reduce_motion: bool,
     pub high_contrast: bool,
     pub only_anomalies: bool,
+    /// 归档表扁平视图：所有条目一次列出，不按目录逐层。
+    pub flat_view: bool,
+    /// 归档表各列可见性（8 列，名称与标记固定可见）。
+    pub column_visibility: Vec<bool>,
+    /// 启动时恢复上次标签页。
+    pub restore_session: bool,
     pub pack_templates: Vec<crate::prefs::PackTemplate>,
 
     pub dir: PathBuf,
@@ -166,6 +172,9 @@ impl ThzipApp {
             reduce_motion: prefs.reduce_motion,
             high_contrast: prefs.high_contrast,
             only_anomalies: prefs.only_anomalies,
+            flat_view: prefs.flat_view,
+            column_visibility: prefs.column_visibility.clone(),
+            restore_session: prefs.restore_session,
             pack_templates: prefs.pack_templates.clone(),
             dir,
             dir_items: Vec::new(),
@@ -242,7 +251,22 @@ impl ThzipApp {
                 &[("error", &err.to_string())],
             );
         }
+        // 命令行可能给出空请求（Some 但无路径）：只有真的带了目标才算有启动动作，
+        // 否则会吞掉会话恢复。
+        let had_startup = startup
+            .as_ref()
+            .is_some_and(|request| !request.paths.is_empty());
         app.apply_startup(startup);
+        // 没有命令行/右键动词指定内容时，恢复上次的标签页（最近激活的最后打开，
+        // 保证恢复后回到原来的活动页）。
+        if !had_startup && app.restore_session {
+            for path in prefs.session_tabs.iter().rev() {
+                let path = PathBuf::from(path);
+                if path.is_file() {
+                    app.open_path(path, None);
+                }
+            }
+        }
         app
     }
 
@@ -399,6 +423,26 @@ impl ThzipApp {
         self.shell_state = None;
     }
 
+    /// 列是否可见；配置缺失时默认全部可见。名称（0）与标记（7）列固定可见。
+    pub fn column_visible(&self, index: usize) -> bool {
+        match index {
+            0 | 7 => true,
+            _ => self.column_visibility.get(index).copied().unwrap_or(true),
+        }
+    }
+
+    /// 只允许切换中间 6 列（大小/压缩后/比率/方法/时间/CRC）。
+    pub fn set_column_visible(&mut self, index: usize, visible: bool) {
+        if !(1..=6).contains(&index) {
+            return;
+        }
+        if self.column_visibility.len() < 8 {
+            self.column_visibility.resize(8, true);
+        }
+        self.column_visibility[index] = visible;
+        self.touch_settings();
+    }
+
     fn stash_active_tab(&mut self) -> ArchiveTab {
         // 活动字段被 take 走后条目视图短暂为空；行缓存必须随之失效。
         self.invalidate_rows();
@@ -467,6 +511,8 @@ impl ThzipApp {
         self.restore_active_tab(target);
         // 预览窗口没有按标签页归档：切页后它的 EntryId 可能指向新页的别的条目。
         self.preview = None;
+        // 归档文件观察目标跟随活动标签页。
+        self.wake.set_archive_watch(self.archive_path.as_deref());
         let name = self.tab_title(index);
         self.status = self.tr.tf(TextKey::TabSwitched, &[("name", &name)]);
     }
@@ -491,6 +537,7 @@ impl ThzipApp {
             self.preview = None;
             self.outcomes.clear();
             self.invalidate_rows();
+            self.wake.set_archive_watch(None);
             self.status = self.tr.t(TextKey::StatusReady).to_owned();
             return;
         }
@@ -517,6 +564,8 @@ impl ThzipApp {
         }
         let remaining = self.tabs.len().to_string();
         self.status = self.tr.tf(TextKey::TabClosed, &[("count", &remaining)]);
+        // 活动标签可能换了，观察目标跟着走。
+        self.wake.set_archive_watch(self.archive_path.as_deref());
     }
 
     /// 关闭除 `keep` 之外的标签页，并激活保留的那个。
@@ -591,6 +640,30 @@ impl ThzipApp {
         if self.wake.take_theme_dirty() {
             self.reload_theme(ctx);
         }
+        self.maybe_reload_archive();
+    }
+
+    /// 归档文件被外部改动（另一个程序编辑、同步盘覆盖）时自动重载。
+    /// 只在完全空闲时做：任务运行中或预检打开着时重载会把用户的操作目标换掉。
+    fn maybe_reload_archive(&mut self) {
+        if !self.wake.take_archive_changed() {
+            return;
+        }
+        if self.pending_rewrite.is_some()
+            || self.pending_extract.is_some()
+            || self.pending_password.is_some()
+            || self.has_active_tasks()
+        {
+            return;
+        }
+        let Some(path) = self.archive_path.clone() else {
+            return;
+        };
+        if self.reader.is_none() || !path.is_file() {
+            return;
+        }
+        self.open_path(path, None);
+        self.status = self.tr.t(TextKey::ArchiveReloaded);
     }
 
     /// 主题文件签名变化后的重载动作；触发方是后台唤醒线程或主题导入完成。
@@ -627,6 +700,10 @@ impl ThzipApp {
             reduce_motion: self.reduce_motion,
             high_contrast: self.high_contrast,
             only_anomalies: self.only_anomalies,
+            flat_view: self.flat_view,
+            column_visibility: self.column_visibility.clone(),
+            restore_session: self.restore_session,
+            session_tabs: self.session_paths(),
             remember_password: self.remember_password,
             recent_archives: self
                 .recent_archives
@@ -634,6 +711,28 @@ impl ThzipApp {
                 .map(|path| path.display().to_string())
                 .collect(),
         }
+    }
+
+    /// 上次退出时打开的归档（活动标签页在前，去重，跳过内层临时路径）。
+    /// 恢复时倒序打开，最后提交的活动页恰好最后打开。
+    fn session_paths(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut push = |path: &PathBuf| {
+            let text = path.display().to_string();
+            if path.is_file() && !is_nested_temp(path) && !out.contains(&text) {
+                out.push(text);
+            }
+        };
+        if let Some(path) = &self.archive_path {
+            push(path);
+        }
+        for tab in &self.tabs {
+            if let Some(path) = &tab.path {
+                push(path);
+            }
+        }
+        out.truncate(20);
+        out
     }
 
     /// 立即落盘。退出路径必须走这里，不能依赖 400ms 防抖。
@@ -1137,6 +1236,8 @@ impl ThzipApp {
                 self.archive_name = file_name(&path);
                 self.archive_kind = Some(kind);
                 self.archive_path = Some(path.clone());
+                // 观察这个文件的外部改动（自动重载），并清掉旧标志。
+                self.wake.set_archive_watch(self.archive_path.as_deref());
                 // 内层归档是从临时目录打开的；写进最近列表的话，清理后就变成死链。
                 if !is_nested_temp(&path) {
                     self.remember_recent(path.clone());

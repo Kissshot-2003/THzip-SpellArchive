@@ -33,6 +33,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let classic_menu_note = app.tr.t(TextKey::ShellClassicMenuNote);
     let reduce_motion_label = app.tr.t(TextKey::ReduceMotion);
     let high_contrast_label = app.tr.t(TextKey::HighContrast);
+    let restore_session_label = app.tr.t(TextKey::RestoreSession);
+    let prev_restore_session = app.restore_session;
     let remember_label = app.tr.t(TextKey::RememberPassword);
     let remember_note = app.tr.t(TextKey::RememberPasswordNote);
     let limits_title = app.tr.t(TextKey::LimitsTitle);
@@ -201,6 +203,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             ui.add_space(8.0);
             ui.checkbox(&mut reduce_motion, reduce_motion_label);
             ui.checkbox(&mut high_contrast, high_contrast_label);
+            ui.checkbox(&mut app.restore_session, restore_session_label);
             ui.checkbox(&mut remember_password, remember_label);
             if remember_password {
                 ui.label(
@@ -302,6 +305,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     }
     app.sync_locale();
     if app.tr.prefer_standard != prev_standard || app.close_to_tray != prev_close_to_tray {
+        app.touch_settings();
+    }
+    if app.restore_session != prev_restore_session {
         app.touch_settings();
     }
 

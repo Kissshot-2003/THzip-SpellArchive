@@ -341,6 +341,25 @@ fn archive_actions(ui: &mut egui::Ui, app: &mut ThzipApp) {
         {
             app.begin_extract_dialog();
         }
+        // 免目录选择器的两种常用目的地：解压到当前目录 / 解压到同名文件夹。
+        let here = app.tr.t(TextKey::ExtractHere);
+        let to_folder = app.tr.t(TextKey::ExtractToFolder);
+        let mut target = None;
+        ui.menu_button("▾", |ui| {
+            if ui.button(&here).clicked() {
+                target = Some(false);
+                ui.close();
+            }
+            if ui.button(&to_folder).clicked() {
+                target = Some(true);
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text(extract_standard);
+        if let (Some(separate), Some(path)) = (target, app.archive_path.clone()) {
+            app.begin_extract_to(crate::startup::extract_target(&path, separate));
+        }
     });
 
     let pack = app.tr.t(TextKey::Pack);

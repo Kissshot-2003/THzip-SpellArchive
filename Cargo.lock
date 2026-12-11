@@ -4572,6 +4572,7 @@ dependencies = [
  "fontdb 0.24.0",
  "image",
  "proptest",
+ "raw-window-handle",
  "regex",
  "resvg",
  "rfd",

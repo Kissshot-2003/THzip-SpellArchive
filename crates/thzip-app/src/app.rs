@@ -8,6 +8,7 @@ use crate::startup::{StartupIntent, StartupRequest, add_output, extract_target};
 use crate::theme::ThemeStore;
 use crate::tray::{Tray, TrayAction};
 use eframe::egui;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use thzip_core::SevenZOptions;
 use thzip_core::backend::name_codec::NameOverride;
 use thzip_core::natural::natural_cmp;
@@ -123,6 +124,15 @@ pub struct ThzipApp {
     shell_state: Option<((bool, bool), Instant)>,
     /// 后台唤醒线程的句柄：handoff / 主题签名 / 托盘事件的探测都在线程里。
     wake: crate::wake::WakeHub,
+    /// 任务栏进度（ITaskbarList3）；窗口句柄首帧才拿得到，失败则一直 None。
+    taskbar: Option<crate::taskbar::Taskbar>,
+    taskbar_tried: bool,
+    /// 上一次提交给任务栏的 (状态, 已完成, 总量)，避免每帧重复 COM 调用。
+    last_taskbar: Option<(crate::taskbar::ProgressState, u64, u64)>,
+    /// 任务完成/失败后请求任务栏闪烁，直到用户回到窗口。
+    request_attention: bool,
+    /// 上一次写入托盘的忙碌提示（活动任务数），避免每帧改托盘。
+    last_tray_busy: Option<usize>,
     window_size: Option<[f32; 2]>,
     window_pos: Option<[f32; 2]>,
     window_maximized: bool,
@@ -236,6 +246,11 @@ impl ThzipApp {
             last_settings_save: Instant::now(),
             shell_state: None,
             wake: crate::wake::spawn(&cc.egui_ctx),
+            taskbar: None,
+            taskbar_tried: false,
+            last_taskbar: None,
+            request_attention: false,
+            last_tray_busy: None,
             window_size: prefs.window_size,
             window_pos: prefs.window_pos,
             window_maximized: prefs.window_maximized,
@@ -678,6 +693,89 @@ impl ThzipApp {
         }
         self.open_path(path, None);
         self.status = self.tr.t(TextKey::ArchiveReloaded);
+    }
+
+    /// 任务栏进度、托盘忙碌提示与任务完成时的注意力请求。
+    fn update_shell_progress(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if !self.taskbar_tried {
+            self.taskbar_tried = true;
+            if let Ok(handle) = frame.window_handle()
+                && let RawWindowHandle::Win32(win32) = handle.as_raw()
+            {
+                self.taskbar =
+                    crate::taskbar::Taskbar::new(win32.hwnd.get() as *mut std::ffi::c_void);
+            }
+        }
+
+        let busy = self.tasks.iter().filter(|task| task.active()).count();
+        let (state, done, total) = if busy > 0 {
+            let done: u64 = self
+                .tasks
+                .iter()
+                .filter(|task| task.active())
+                .map(|task| task.written)
+                .sum();
+            let total: u64 = self
+                .tasks
+                .iter()
+                .filter(|task| task.active())
+                .map(|task| task.total)
+                .sum();
+            let state = if self
+                .tasks
+                .iter()
+                .any(|task| task.active() && task.phase == TaskPhase::Paused)
+            {
+                crate::taskbar::ProgressState::Paused
+            } else if total == 0 {
+                crate::taskbar::ProgressState::Indeterminate
+            } else {
+                crate::taskbar::ProgressState::Normal
+            };
+            (state, done, total)
+        } else if self.tasks.iter().any(TaskView::failed) {
+            (crate::taskbar::ProgressState::Error, 0, 0)
+        } else {
+            (crate::taskbar::ProgressState::None, 0, 0)
+        };
+        if self.last_taskbar != Some((state, done, total)) {
+            if self.last_taskbar.map(|(last, _, _)| last) != Some(state) {
+                crate::logging::info_fields(
+                    "taskbar",
+                    "state",
+                    &[
+                        ("state", &format!("{state:?}")),
+                        ("done", &done.to_string()),
+                        ("total", &total.to_string()),
+                    ],
+                );
+            }
+            if let Some(taskbar) = &self.taskbar {
+                taskbar.set_progress(state, done, total);
+            }
+            self.last_taskbar = Some((state, done, total));
+        }
+
+        if self.last_tray_busy != Some(busy) {
+            self.last_tray_busy = Some(busy);
+            if let Some(tray) = &self.tray {
+                if busy > 0 {
+                    let count = self
+                        .tr
+                        .tf(TextKey::TaskCount, &[("count", &busy.to_string())]);
+                    tray.set_tooltip(&format!("THzip-SpellArchive · {count}"));
+                } else {
+                    tray.set_tooltip("THzip-SpellArchive");
+                }
+            }
+        }
+
+        if self.request_attention {
+            self.request_attention = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
     }
 
     /// 主题文件签名变化后的重载动作；触发方是后台唤醒线程或主题导入完成。
@@ -1382,6 +1480,7 @@ impl ThzipApp {
                     .collect::<std::collections::BTreeSet<_>>();
                 // 异常过滤与 CRC 着色依赖 outcomes。
                 self.invalidate_rows();
+                self.request_attention = true;
                 self.status = self.tr.tf(TextKey::TaskFinished, &[("summary", &summary)]);
             }
             TaskEvent::PackFinished {
@@ -1411,6 +1510,7 @@ impl ThzipApp {
                     TextKey::SummaryLine,
                     &[("label", &label), ("summary", &summary)],
                 );
+                self.request_attention = true;
             }
             TaskEvent::PreviewReady {
                 id,
@@ -1574,6 +1674,7 @@ impl ThzipApp {
                 };
                 // 让主题热重载在下一帧立即生效。
                 self.wake.mark_theme_dirty();
+                self.request_attention = true;
             }
             TaskEvent::Failed { task, error } => {
                 // 单条目提取失败：临时目录立即回收，不留垃圾。
@@ -1621,6 +1722,7 @@ impl ThzipApp {
                     self.open_path(path, None);
                 }
                 self.status = self.tr.tf(TextKey::TaskFailed, &[("error", &text)]);
+                self.request_attention = true;
             }
         }
     }
@@ -1849,7 +1951,7 @@ fn format_eta(seconds: f64) -> String {
 }
 
 impl eframe::App for ThzipApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
         // 窗口标题跟随当前标签页，任务栏和 Alt+Tab 里也能分辨。
@@ -1955,6 +2057,7 @@ impl eframe::App for ThzipApp {
         self.poll_tray(&ctx);
         self.drain_wake(&ctx);
         self.tick();
+        self.update_shell_progress(&ctx, frame);
 
         crate::ui::hint_banner(self, ui);
         crate::ui::top_bar(self, ui);

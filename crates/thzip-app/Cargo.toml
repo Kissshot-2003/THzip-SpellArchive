@@ -64,5 +64,5 @@ windows-sys = { workspace = true, features = [
 winreg.workspace = true
 
 [dev-dependencies]
-egui_kittest = { version = "0.37", default-features = false }
+egui_kittest = { version = "0.38", default-features = false }
 proptest.workspace = true

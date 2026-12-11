@@ -1,18 +1,12 @@
 use super::{
     RelocateError, RelocateInput, RelocateMode, RowClick, RowMove, breadcrumbs, build_relocate,
-    folder_matches, move_selection, natural_cmp, search_matches, select_row, wildcard_match,
+    folder_matches, move_selection, search_matches, select_row, wildcard_match,
 };
-use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use thzip_core::types::{ArchiveEntry, EntryKind, Method};
 
-#[test]
-fn natural_sort_orders_numbers() {
-    assert_eq!(natural_cmp("file2", "file10"), Ordering::Less);
-    assert_eq!(natural_cmp("A2", "a10"), Ordering::Less);
-    assert_eq!(natural_cmp("文件2", "文件10"), Ordering::Less);
-    assert_eq!(natural_cmp("a1", "a1"), Ordering::Equal);
-}
+// 自然排序的断言随实现一起迁到了 `thzip_core::natural` 的单元测试，
+// 另有 proptest 钉住新旧实现的等价性。
 
 #[test]
 fn wildcard_matches_globs() {

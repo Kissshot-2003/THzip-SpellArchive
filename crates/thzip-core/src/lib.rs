@@ -11,6 +11,7 @@
 pub mod backend;
 pub mod error;
 pub mod limits;
+pub mod natural;
 pub mod plan;
 pub mod reader;
 pub mod safety;

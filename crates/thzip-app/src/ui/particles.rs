@@ -5,8 +5,9 @@ use crate::theme::ResKey;
 
 /// 主题粒子：花瓣/星屑从窗口顶部飘落，不拦截鼠标事件。
 pub fn draw(app: &mut ThzipApp, ctx: &egui::Context) {
-    // 减少动效时整块关闭：粒子是纯装饰，也是最明显的运动来源。
-    if app.reduce_motion {
+    // 减少动效时整块关闭；高对比度面向低视力用户，装饰性粒子
+    // 只会是读取内容的噪音，同样关闭。
+    if app.reduce_motion || app.high_contrast {
         app.particles.clear();
         return;
     }

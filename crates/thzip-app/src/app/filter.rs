@@ -1,7 +1,36 @@
 use super::*;
+use thzip_core::natural::natural_cmp;
 
 impl ThzipApp {
-    pub fn filtered_entries(&self) -> Vec<usize> {
+    /// 当前视图的行集（已过滤 + 已排序），带缓存。
+    ///
+    /// 归档表每个可见帧都会调用；输入不变时重算（整轮过滤 + 全量自然排序）
+    /// 纯属浪费。缓存键覆盖全部输入：条目代次（打开/重写完成/改编码时递增）、
+    /// 搜索词、目录、排序键与方向、异常过滤开关。
+    pub fn filtered_entries(&mut self) -> Vec<usize> {
+        let key = self.rows_key();
+        if let Some((cached, rows)) = self.rows_cache.as_ref()
+            && *cached == key
+        {
+            return rows.clone();
+        }
+        let rows = self.compute_rows();
+        self.rows_cache = Some((key, rows.clone()));
+        rows
+    }
+
+    fn rows_key(&self) -> RowsKey {
+        RowsKey {
+            entries_gen: self.rows_gen,
+            search: self.search.clone(),
+            archive_dir: self.archive_dir.clone(),
+            sort_key: self.sort_key,
+            sort_asc: self.sort_asc,
+            only_anomalies: self.only_anomalies,
+        }
+    }
+
+    fn compute_rows(&self) -> Vec<usize> {
         let needle = self.search.trim().to_lowercase();
         // 搜索时在当前文件夹内递归匹配；不搜索时只列当前文件夹的直接子项。
         let recursive = !needle.is_empty();
@@ -249,60 +278,8 @@ pub(crate) fn breadcrumbs(dir: &str) -> Vec<(String, String)> {
     out
 }
 
-/// 自然排序：`file2` 排在 `file10` 前；数字段按数值比较。
-pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-
-    let left: Vec<char> = a.chars().collect();
-    let right: Vec<char> = b.chars().collect();
-    let (mut i, mut j) = (0usize, 0usize);
-
-    while i < left.len() && j < right.len() {
-        if left[i].is_ascii_digit() && right[j].is_ascii_digit() {
-            let l_start = i;
-            while i < left.len() && left[i].is_ascii_digit() {
-                i += 1;
-            }
-            let r_start = j;
-            while j < right.len() && right[j].is_ascii_digit() {
-                j += 1;
-            }
-
-            let l_num: Vec<char> = left[l_start..i]
-                .iter()
-                .copied()
-                .skip_while(|c| *c == '0')
-                .collect();
-            let r_num: Vec<char> = right[r_start..j]
-                .iter()
-                .copied()
-                .skip_while(|c| *c == '0')
-                .collect();
-
-            let cmp = l_num
-                .len()
-                .cmp(&r_num.len())
-                .then_with(|| l_num.cmp(&r_num));
-            if cmp != Ordering::Equal {
-                return cmp;
-            }
-            let zero_cmp = (i - l_start).cmp(&(j - r_start));
-            if zero_cmp != Ordering::Equal {
-                return zero_cmp;
-            }
-        } else {
-            let lc = left[i].to_ascii_lowercase();
-            let rc = right[j].to_ascii_lowercase();
-            if lc != rc {
-                return lc.cmp(&rc);
-            }
-            i += 1;
-            j += 1;
-        }
-    }
-
-    left.len().cmp(&right.len()).then_with(|| a.cmp(b))
-}
+// 自然排序已迁至 `thzip_core::natural`：纯字符串逻辑放 core 侧，
+// 才能进 criterion 基准，CLI 将来列目录也能复用。
 
 /// 搜索语法：空串全匹配；`re:` 前缀按正则（不区分大小写）；含 `*`/`?` 按通配；否则子串。
 pub(crate) fn search_matches(query: &str, text: &str) -> bool {

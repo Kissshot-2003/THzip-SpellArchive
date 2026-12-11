@@ -91,7 +91,11 @@
       与 `unrar-ng` 逐字节比对一致（普通包 / 固实包 / 加密包三种夹具哈希相同）。
 - [x] 拆分 `app.rs`：类型 → `app/state.rs`，搜索 → `filter.rs`，打包 → `pack.rs`，改名 → `relocate.rs`，测试 → `tests.rs`
 - [x] 主文件从 2627 行降到约 1380 行（目标 < 1500 已达成）
-- [ ] 单实例 handoff 轮询改 `WM_COPYDATA`（阻塞：winit 持有 WndProc，需要消息窗口 + 子类化与不安全代码；当前 250/500 ms 轮询成本可接受）
+- [ ] 单实例 handoff 改 `WM_COPYDATA`（阻塞：winit 持有 WndProc，需要消息窗口 + 子类化与不安全代码；
+      轮询本身已挪进 `wake.rs` 后台线程不再占 UI 帧，此项只剩"推送式低延迟"的收益）
+- [x] UI 每帧开销：归档表行集缓存（打开/重写/编码覆盖/结果落地时失效）+
+      `natural_cmp` 零分配重写并迁至 `thzip-core::natural`（10k 排序 78.3→8.8 ms，
+      proptest 钉等价、`natural_sort` 基准留对照）+ 设置页注册表读数节流
 - [x] 拆分后 142 个测试不做修改仍全绿
 
 **退出标准**：冷启动耗时与峰值内存有前后对比；`app.rs` 单文件低于 800 行。

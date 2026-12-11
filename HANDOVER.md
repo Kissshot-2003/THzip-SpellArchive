@@ -3,7 +3,11 @@
 > 面向接手的开发者。读完这份文档应能：在当前机器跑起来、验证核心功能、看懂分层与数据流、
 > 知道哪些已实现、哪些是占位、按路线继续开发。
 >
-> 最后更新：2026-12-10（本次：归档表标准多选与键盘导航、条目右键菜单、
+> 最后更新：2026-12-11（本次：UI 每帧性能——归档表行集缓存、自然排序零分配并迁至
+> `thzip-core::natural`（10k 排序 78.3→8.8 ms，proptest 钉等价 + `natural_sort` 基准）、
+> handoff / 主题签名 / 托盘轮询挪后台唤醒线程后空闲不再自驱重绘、设置页注册表读数节流；
+> 交互与无障碍——命令面板 ↑↓ 键盘导航与快捷键提示、空格切换光标行、纯字符按钮
+> `accessible_name`、高对比度关粒子；此前 2026-12-10：归档表标准多选与键盘导航、条目右键菜单、
 > 归档内文件夹面包屑导航、最近打开列表、归档属性窗口、文件浏览器路径编辑、
 > 任务 ETA、用 EntryId 取代表格下标定位条目；此前 2026-11-26：0.2.2 收口——文件名编码打分判定与 `--name-encoding`
 > 强制入口、分卷缺卷预检与 `--volume-first-index`、CLI `--password-file` 与同目录
@@ -42,7 +46,7 @@
 - **能做什么**：zip / 7z / tar 家族读写、RAR 读取；多标签页；zip 多方法读写（读写 Deflate64/BZip2/Zstd/PPMd/LZMA 中的大部分，见 4.1）；
   单文件流读取；AES-256；固实 7z；分卷 7z；后台预检；冲突跳过/覆盖/改名/自动编号；
   多选/排序（排序持久化）；删除/重命名/移动/批量改名/正则改名条目；创建/追加；密码；后台主题包导入；主题懒加载；托盘、右键菜单、单实例、设置持久化。
-- **怎么跑**：`cargo test --workspace`（248）；`cargo clippy --workspace --all-targets -- -D warnings`；
+- **怎么跑**：`cargo test --workspace`（253）；`cargo clippy --workspace --all-targets -- -D warnings`；
   `cargo run -p thzip-app`；release 打包用 `scripts/package.ps1`。
 - **分层红线**：`thzip-core` 零 UI 依赖；所有写盘走 `safety`；UI 只通过 Reader/Writer 和 `TaskEvent`。
 - **当前风险**：RAR 只读（UnRAR 许可限制）；exe 未签名；7z 固实包无压缩字节级进度（上游库未暴露回调）。
@@ -105,7 +109,7 @@ THzip-SpellArchive 是一个 Windows 桌面归档管理器，东方 Project 同�
 ```powershell
 cd <仓库根目录>   # 含 Cargo.toml 的那一层
 
-cargo test --workspace                 # 248 个测试
+cargo test --workspace                 # 253 个测试
 cargo clippy --workspace --all-targets -- -D warnings
 
 # 差分测试：先安装固定版 7-Zip，再指向其 exe
@@ -160,7 +164,7 @@ tar 家族忽略。
 9. 归档表点“全选”后解压只处理选中项；点表头可切换排序（名称使用自然序）。
 10. 解压到已有文件时，四种冲突策略（跳过/覆盖/改名/自动编号）行为正确。
 11. 解压出的文件修改时间应等于归档内记录时间。
-12. `cargo test --workspace` 248 通过；clippy 无告警。
+12. `cargo test --workspace` 253 通过；clippy 无告警。
 
 ---
 
@@ -221,8 +225,8 @@ spell_archive/
 |---|---|
 | `main.rs` | 单实例、日志初始化、窗口参数、启动参数/目录 |
 | `app.rs` | 状态、事件泵、任务表、标签页、打开/解压/创建、预检、设置保存、拖拽、热重载轮询 |
-| `app/state.rs` | UI 状态类型：排序键、标签页、任务视图、打包状态、改名对话框与错误枚举 |
-| `app/filter.rs` | 搜索匹配（子串 / 通配 / `re:` 正则）、自然排序、筛选与全选 |
+| `app/state.rs` | UI 状态类型：排序键、标签页、任务视图、打包状态、改名对话框与错误枚举、行缓存键 `RowsKey` |
+| `app/filter.rs` | 搜索匹配（子串 / 通配 / `re:` 正则）、行集缓存与筛选全选；自然排序在 `thzip-core::natural` |
 | `app/pack.rs` | 打包对话框、模板应用/保存/删除、输出格式识别 |
 | `app/relocate.rs` | 重命名/移动/批量模板/正则改名、失败摘要 |
 | `app/tests.rs` | 排序、搜索与改名单元测试 |
@@ -232,6 +236,7 @@ spell_archive/
 | `i18n/errors.rs` | `FailReason` 的中文/英文翻译；密码相关标记 |
 | `i18n/warnings.rs` | `PlanWarning` / `Conflict` 的中文/英文翻译；预检列表上限 |
 | `theme/{mod,loader}.rs` | 主题扫描、纹理路径解析、按需解码、九宫格切片、签名轮询、主题目录定位 |
+| `wake.rs` | 后台唤醒线程：handoff / 主题签名 / 托盘事件探测，有变化才 `request_repaint` |
 | `tray.rs` | 托盘图标与本地化菜单 |
 | `shell_menu.rs` | HKCU 右键菜单：**按归档扩展名注册**（12 种）、多选批量传参、文件夹与文件夹空白处、Win11 经典菜单恢复开关、`SHChangeNotify` 刷新 |
 | `ui/*` | 工具栏、标签栏、文件浏览、归档表、任务行、预检/密码/打包对话框、设置、进度条、拖拽遮罩 |
@@ -254,6 +259,7 @@ main
          ├─ themes.apply(ctx)          # Dark + all_styles_mut
          ├─ TaskRunner::new(2)         # 两条后台 worker
          ├─ Tray::new(&tr)             # 托盘图标 + 本地化菜单
+         ├─ wake::spawn(&ctx)           # handoff / 主题签名 / 托盘事件探测线程
          ├─ shell_menu::refresh_if_installed()  # 修正旧 exe 路径
          ├─ refresh_dir()              # 左侧本地文件列表
          └─ apply_startup(request)     # 打开 / 解压动词 / 添加到 zip
@@ -265,9 +271,8 @@ main
 App::ui(root_ui)
  ├─ close_requested → CancelClose + 隐藏（托盘存在且未退出时）
  ├─ 处理 dropped_files            # 目录 → navigate；文件 → open_path
- ├─ poll_tray()                    # 菜单事件：显示 / 隐藏 / 退出
- ├─ poll_handoff()                 # 每 250ms 取第二实例转交的路径
- ├─ poll_theme()                   # 每 1s 检查主题文件签名
+ ├─ poll_tray()                    # 菜单事件：显示 / 隐藏 / 退出（帧内排空全局通道）
+ ├─ drain_wake()                   # 取走唤醒线程转交的 handoff 请求与主题变化通知
  ├─ tick()                        # 排空 TaskEvent + 速度估算
  ├─ hint_banner  → Panel::top
  ├─ top_bar      → Panel::top
@@ -278,9 +283,12 @@ App::ui(root_ui)
  ├─ archive_view → CentralPanel
  ├─ dialogs      → Window（预检 / 密码 / 打包；需要 ctx）
  ├─ settings     → Window（需要 ctx）
+ ├─ commands     → 命令面板 Window
  ├─ drag_overlay → Foreground 图层（拖拽悬停提示）
  ├─ maybe_save_settings()         # 变更后 400ms 防抖落盘
- └─ request_repaint_after：有任务/设置 33ms，空闲 500ms（保证 handoff 轮询）
+ └─ request_repaint_after：有任务/设置 33ms；空闲长睡
+   （handoff / 主题签名 / 托盘轮询在 wake.rs 线程里，有变化才叫醒；
+    粒子等帧内主动申请的短重绘由 egui 取最小值，不受影响）
 ```
 
 面板必须按“先 top/bottom，再 left/right，最后 CentralPanel”的顺序挂到同一个 root `Ui`。
@@ -627,8 +635,10 @@ UV 与目标矩形必须同时按比例裁剪；只裁 UV 会把左侧比例拉�
 
 - `tray.rs`：`tray-icon` + `muda` 菜单（显示主窗口 / 隐藏主窗口 / 退出）。
 - 图标优先读 `themes/reimu/png/avatar.png`，找不到用红色 32×32 占位。
-- 有托盘时点窗口关闭按钮会 `CancelClose` 并 `Visible(false)`；托盘“退出”才真正关闭。
-- 双击托盘图标恢复窗口；托盘事件在 UI 线程每帧轮询。
+- 有托盘时点窗口关闭按钮会 `CancelClose` 并 `Visible(false)`；托盘"退出"才真正关闭。
+- 双击托盘图标恢复窗口；托盘菜单事件排空仍在 UI 帧里（`Tray::poll`），
+  但"有没有事件"由 `wake.rs` 线程探测全局通道（只查 `len()` 不消费），
+  空闲时窗口长睡也能被托盘点击唤醒。
 - 第二实例 handoff 也会自动显示窗口（隐藏状态下可用）。
 
 ### 7.7 设置持久化
@@ -672,11 +682,12 @@ UV 与目标矩形必须同时按比例裁剪；只裁 UV 会把左侧比例拉�
 ### 7.9 主题热重载
 
 - `theme::loader::signature()` 返回主题文件 `(数量, 最新 mtime)`。
-- `App::poll_theme` 每秒比较签名；变化时重新 `ThemeStore::load`，按主题 id 恢复选中，
-  对当前主题调用 `ensure_loaded` 再 `tr.set_theme` + `themes.apply(ctx)`，
-  状态栏提示“主题文件已重新加载”。
+- 探测在 `wake.rs` 后台线程每秒跑一次（stat 约 120 个文件不再占 UI 帧）；
+  签名变化时置脏标志并 `request_repaint`，UI 帧的 `drain_wake` 看到 flag 才
+  重新 `ThemeStore::load`，按主题 id 恢复选中，对当前主题调用 `ensure_loaded`
+  再 `tr.set_theme` + `themes.apply(ctx)`，状态栏提示“主题文件已重新加载”。
 - 纹理按主题懒加载：启动和热重载只解码当前主题，切换主题时才解码目标主题。
-- 没有引入文件监听依赖；代价是每秒 stat 一次主题目录（约 100 个文件）。
+- 没有引入文件监听依赖；代价是后台线程每秒 stat 一次主题目录。
 - 新增主题目录、修改 `theme.toml` 或替换 PNG 都会触发。
 
 ### 7.10 Windows 资源
@@ -759,6 +770,7 @@ UV 与目标矩形必须同时按比例裁剪；只裁 UV 会把左侧比例拉�
 | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页 |
 | ↑ / ↓ / Home / End / PageUp / PageDown | 列表光标移动；按住 Shift 连选 |
 | Enter | 预览光标或选中条目 |
+| Space | 切换光标行的选中状态（焦点在控件上时让给控件） |
 | Esc | 先清搜索，再清选择 |
 | Ctrl+A | 全选当前搜索结果 |
 | Delete | 删除选中条目（确认后重写） |
@@ -828,14 +840,14 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-当前共 **248** 个测试（core 162 + app 80 + cli 6）。
+当前共 **253** 个测试（core 168 + app 79 + cli 6）。
 
 ### 9.2 测试分布
 
 | 位置 | 数量 | 覆盖 |
 |---|---|---:|---|
-| `thzip-core` 单元测试 | 71 | path_sanitize、display_guard、bomb、atomic_fs（含直写模式 3 项）、TempDir（含陈旧临时文件清扫）、mtime、本地墙钟 ↔ UTC 互转、worker、plan（含改名/自动编号/空间预检/套娃/FAT32）、limits（9 字段往返与预设）、name_codec、volume（缺卷/顺序）、sevenz、stream、RAR 时间/符号链接/临时文件中转、重写删除/改名/移动/重名拒绝 |
-| `thzip-app` 单元测试 | 80 | theme loader 5（含 SVG、ResKey 唯一性/往返、仓库主题资源 key 与文件自检）、prefs 解析/排序/窗口大小/最大化/最近打开/迁移 7、自然排序 1、通配/正则搜索 2、行选择语义 4（单击/Ctrl/Shift、锚点、可见顺序、空视图）、文件夹过滤与面包屑 2、归档扩展名识别 1、内层临时路径识别 1、ETA 格式化 1、密码环去重/置顶/上限 1、日志格式/结构化字段/引号转义 3、启动参数解析 3、i18n 完整性/占位符/伪本地化/漏翻检测 5、重命名/移动/批量模板映射 4、正则改名 3、错误翻译/密码标记 3、警告/冲突翻译 2、**egui_kittest 无头冒烟 3**（数值越界、连续多帧、窄容器长文本）、**主题清单 proptest 2**（解析不 panic、资源路径不越界） |
+| `thzip-core` 单元测试 | 77 | natural（零分配实现、旧实现 proptest 等价性 + 全序属性）、path_sanitize、display_guard、bomb、atomic_fs（含直写模式 3 项）、TempDir（含陈旧临时文件清扫）、mtime、本地墙钟 ↔ UTC 互转、worker、plan（含改名/自动编号/空间预检/套娃/FAT32）、limits（9 字段往返与预设）、name_codec、volume（缺卷/顺序）、sevenz、stream、RAR 时间/符号链接/临时文件中转、重写删除/改名/移动/重名拒绝 |
+| `thzip-app` 单元测试 | 79 | theme loader 5（含 SVG、ResKey 唯一性/往返、仓库主题资源 key 与文件自检）、prefs 解析/排序/窗口大小/最大化/最近打开/迁移 7、通配/正则搜索 2、行选择语义 4（单击/Ctrl/Shift、锚点、可见顺序、空视图）、文件夹过滤与面包屑 2、归档扩展名识别 1、内层临时路径识别 1、ETA 格式化 1、密码环去重/置顶/上限 1、日志格式/结构化字段/引号转义 3、启动参数解析 3、i18n 完整性/占位符/伪本地化/漏翻检测 5、重命名/移动/批量模板映射 4、正则改名 3、错误翻译/密码标记 3、警告/冲突翻译 2、**egui_kittest 无头冒烟 3**（数值越界、连续多帧、窄容器长文本）、**主题清单 proptest 2**（解析不 panic、资源路径不越界） |
 | `thzip-cli` 单元测试 | 1 | JSON 转义 |
 | `thzip-cli/tests/cli.rs` | 5 | CLI `--json` 打包/列出/测试/解压往返、注释、7z 分卷创建与回读、版本号 |
 | `tests/zip_backend.rs` | 13 | zip 往返、穿越、绝对路径、大小写冲突、Skip/Overwrite、条目上限、CRC、BZip2/Zstd/PPMd 往返、LZMA/Deflate64/XZ fixtures、mtime、压缩比预检 |
@@ -899,7 +911,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 | 25 | 已修复 | 解压收尾阶段按深度倒序恢复目录 mtime；tar 写入按只读属性生成 444/644、目录 555/755 |
 | 26 | 部分修复 | tar 家族支持追加（解包重建 + 原子替换），仍不支持加密 | 加密不在 tar 规范内，保持不支持 |
 | 27 | 已修复 | 多卷自动定位第一卷；条目流式解码（unrar-rs `copy_to` 直连 sink），无内存上限、无临时文件中转 |
-| 28 | 单实例 handoff 已支持多路径，但仍靠 250/500ms 文件轮询 | 空闲有低频唤醒 | 需要时换 named pipe / WM_COPYDATA |
+| 28 | 单实例 handoff 已支持多路径；轮询已挪进 `wake.rs` 后台线程，空闲不再自驱重绘 | 事件到达延迟 ≤250ms（与旧轮询一致），但 UI 帧不再为它醒来 | 想要推送式低延迟再换 named pipe / WM_COPYDATA |
 | 29 | 已修复 | 托盘菜单走 i18n，语言切换后 `rebuild_tray` |
 | 30 | 已修复 | 启动时 `refresh_if_installed` 自动改写为当前 exe 路径 |
 | 31 | 已修复 | `ArchiveError` / `SinkError` 改用 `FailReason` 结构化原因；UI 按当前语言翻译 | `thzip-app/src/i18n/errors.rs` |
@@ -987,7 +999,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 接手当天逐条勾：
 
 - [ ] 读 README、本文件、`docs/theme_spec.md`、设计文档 v2.1
-- [ ] `cargo test --workspace`（248 通过）
+- [ ] `cargo test --workspace`（253 通过）
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo run -p thzip-app` 能开，5 个主题可切换
 - [ ] 打开 zip / 7z / rar / tar.gz / 单文件 gz，条目真实显示

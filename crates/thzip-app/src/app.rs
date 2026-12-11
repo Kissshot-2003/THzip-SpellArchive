@@ -10,6 +10,7 @@ use crate::tray::{Tray, TrayAction};
 use eframe::egui;
 use thzip_core::SevenZOptions;
 use thzip_core::backend::name_codec::NameOverride;
+use thzip_core::natural::natural_cmp;
 use thzip_core::plan::{DecisionTable, OverwritePolicy};
 use thzip_core::secret::SecretString;
 use thzip_core::task::{SharedReader, TaskEvent, TaskId, TaskOp, TaskPhase, TaskRunner};
@@ -72,6 +73,11 @@ pub struct ThzipApp {
     pub sort_asc: bool,
     /// 最近一次解压/测试的异常条目，与当前标签页同步。
     pub outcomes: EntryOutcomes,
+    /// 条目 / 结果代次：任何改动 `entries` 或 `outcomes` 的路径都要调
+    /// `invalidate_rows`，否则归档表的行缓存会拿着旧输入继续命中。
+    rows_gen: u64,
+    /// 归档表行集缓存：`filtered_entries` 的过滤 + 排序结果。
+    rows_cache: Option<(RowsKey, Vec<usize>)>,
     /// 用户拖动后的列宽（名称/大小/压缩后/比率/方法/时间/CRC/标记）。
     pub column_widths: Option<Vec<f32>>,
     /// 非活动标签页的快照；`tabs[active_tab]` 是空占位，活动数据在字段里。
@@ -105,9 +111,10 @@ pub struct ThzipApp {
 
     settings_dirty: bool,
     last_settings_save: Instant,
-    next_handoff_check: Instant,
-    theme_signature: Option<(u64, SystemTime)>,
-    next_theme_check: Instant,
+    /// 设置页两个注册表开关的读数缓存（安装状态 / 经典菜单），带时间戳。
+    shell_state: Option<((bool, bool), Instant)>,
+    /// 后台唤醒线程的句柄：handoff / 主题签名 / 托盘事件的探测都在线程里。
+    wake: crate::wake::WakeHub,
     window_size: Option<[f32; 2]>,
     window_pos: Option<[f32; 2]>,
     window_maximized: bool,
@@ -144,7 +151,6 @@ impl ThzipApp {
             .map(PathBuf::from)
             .filter(|path| path.is_dir())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
-        let theme_signature = crate::theme::loader::signature();
         let tray = Tray::new(&tr);
         let status_ready = tr.t(TextKey::StatusReady);
 
@@ -187,6 +193,8 @@ impl ThzipApp {
                 .unwrap_or(SortKey::Name),
             sort_asc: prefs.sort_asc,
             outcomes: EntryOutcomes::default(),
+            rows_gen: 0,
+            rows_cache: None,
             column_widths: prefs.column_widths.clone(),
             tabs: vec![ArchiveTab::default()],
             active_tab: 0,
@@ -213,9 +221,8 @@ impl ThzipApp {
             limits: prefs.limits.to_limits(),
             settings_dirty: false,
             last_settings_save: Instant::now(),
-            next_handoff_check: Instant::now(),
-            theme_signature,
-            next_theme_check: Instant::now() + Duration::from_secs(1),
+            shell_state: None,
+            wake: crate::wake::spawn(&cc.egui_ctx),
             window_size: prefs.window_size,
             window_pos: prefs.window_pos,
             window_maximized: prefs.window_maximized,
@@ -328,6 +335,7 @@ impl ThzipApp {
     pub fn open_command_palette(&mut self) {
         self.commands.open = true;
         self.commands.filter.clear();
+        self.commands.highlight = 0;
     }
 
     /// 语言切换后重建托盘菜单，避免托盘一直显示旧语言。
@@ -357,7 +365,43 @@ impl ThzipApp {
         self.settings_dirty = true;
     }
 
+    /// 令归档表行缓存失效。所有改动 `entries` / `outcomes` 的路径都必须调用：
+    /// 打开、切标签页、重写完成、编码覆盖、预检结果与解压/测试结果落地。
+    /// 忘了调用的症状是「列表还显示旧排序/旧过滤」，且只发生在缓存键
+    /// 未覆盖的字段上——新增行集输入时同步改 `RowsKey`。
+    pub(crate) fn invalidate_rows(&mut self) {
+        self.rows_gen = self.rows_gen.wrapping_add(1);
+    }
+
+    /// 设置页两个注册表开关的读数：(右键菜单已安装, 经典菜单已开启)。
+    /// 设置页开着时每帧直读注册表纯属浪费；500ms 节流，
+    /// 应用开关后由 `invalidate_shell_state` 立即失效。
+    pub fn shell_menu_state(&mut self) -> (bool, bool) {
+        let fresh = self
+            .shell_state
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(500));
+        if !fresh {
+            self.shell_state = Some((
+                (
+                    crate::shell_menu::is_installed(),
+                    crate::shell_menu::classic_menu_enabled(),
+                ),
+                Instant::now(),
+            ));
+        }
+        self.shell_state.expect("shell state just refreshed").0
+    }
+
+    /// 设置页改动了注册表开关后调用：下一帧必须读到新状态，
+    /// 否则复选框会在缓存窗口内跳回旧值。
+    pub fn invalidate_shell_state(&mut self) {
+        self.shell_state = None;
+    }
+
     fn stash_active_tab(&mut self) -> ArchiveTab {
+        // 活动字段被 take 走后条目视图短暂为空；行缓存必须随之失效。
+        self.invalidate_rows();
         ArchiveTab {
             name: std::mem::take(&mut self.archive_name),
             kind: self.archive_kind.take(),
@@ -374,6 +418,7 @@ impl ThzipApp {
     }
 
     fn restore_active_tab(&mut self, tab: ArchiveTab) {
+        self.invalidate_rows();
         self.archive_name = tab.name;
         self.archive_kind = tab.kind;
         self.archive_path = tab.path;
@@ -445,6 +490,7 @@ impl ThzipApp {
             self.comment = None;
             self.preview = None;
             self.outcomes.clear();
+            self.invalidate_rows();
             self.status = self.tr.t(TextKey::StatusReady).to_owned();
             return;
         }
@@ -535,50 +581,20 @@ impl ThzipApp {
         }
     }
 
-    /// 第二实例把要打开的文件写进 handoff.txt；这里定期取走。
-    fn poll_handoff(&mut self, ctx: &egui::Context) {
-        if self.next_handoff_check > Instant::now() {
-            return;
+    /// 第二实例把要打开的文件写进 handoff.txt；后台唤醒线程负责探测与取走
+    /// （旧方案是 UI 线程每 250ms 轮询）。这里只消费结果并拉回前台。
+    fn drain_wake(&mut self, ctx: &egui::Context) {
+        for request in self.wake.take_startup() {
+            self.show_window(ctx);
+            self.apply_startup(Some(request));
         }
-        self.next_handoff_check = Instant::now() + Duration::from_millis(250);
-
-        let Some(path) = crate::prefs::handoff_path() else {
-            return;
-        };
-        let Ok(meta) = std::fs::metadata(&path) else {
-            return;
-        };
-        if meta
-            .modified()
-            .ok()
-            .and_then(|time| time.elapsed().ok())
-            .is_some_and(|age| age > Duration::from_secs(15))
-        {
-            let _ = std::fs::remove_file(&path);
-            return;
+        if self.wake.take_theme_dirty() {
+            self.reload_theme(ctx);
         }
-
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let _ = std::fs::remove_file(&path);
-        self.show_window(ctx);
-        let request = StartupRequest::from_handoff(&text);
-        self.apply_startup(Some(request));
     }
 
-    /// 每秒检查主题文件是否有变化；有变化就重载并保持当前主题 id。
-    fn poll_theme(&mut self, ctx: &egui::Context) {
-        if self.next_theme_check > Instant::now() {
-            return;
-        }
-        self.next_theme_check = Instant::now() + Duration::from_secs(1);
-
-        let Some(signature) = crate::theme::loader::signature() else {
-            return;
-        };
-        if self.theme_signature == Some(signature) {
-            return;
-        }
-        self.theme_signature = Some(signature);
+    /// 主题文件签名变化后的重载动作；触发方是后台唤醒线程或主题导入完成。
+    fn reload_theme(&mut self, ctx: &egui::Context) {
         crate::logging::debug("theme", "signature changed, reloading");
 
         let current_id = self.themes.current_id().to_owned();
@@ -864,6 +880,7 @@ impl ThzipApp {
         guard.apply_name_override(override_encoding);
         let entries = guard.entries().to_vec();
         self.entries = entries.clone();
+        self.invalidate_rows();
         // 名字变了，原来的目录前缀可能已不存在，回根目录。
         self.archive_dir.clear();
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
@@ -1132,6 +1149,7 @@ impl ThzipApp {
                 self.selected.clear();
                 self.last_selected = None;
                 self.outcomes.clear();
+                self.invalidate_rows();
                 let count = self.entries.len();
                 let count_text = count.to_string();
                 let name = self.archive_name.clone();
@@ -1246,6 +1264,8 @@ impl ThzipApp {
                     .iter()
                     .copied()
                     .collect::<std::collections::BTreeSet<_>>();
+                // 异常过滤与 CRC 着色依赖 outcomes。
+                self.invalidate_rows();
                 self.status = self.tr.tf(TextKey::TaskFinished, &[("summary", &summary)]);
             }
             TaskEvent::PackFinished {
@@ -1392,6 +1412,7 @@ impl ThzipApp {
                         self.outcomes.suspicious.insert(*id, detail.clone());
                     }
                 }
+                self.invalidate_rows();
                 self.pending_extract = Some(PendingExtract {
                     plan: (*plan).clone(),
                     target,
@@ -1435,8 +1456,8 @@ impl ThzipApp {
                     self.tr
                         .tf(TextKey::PartialFailure, &[("summary", &summary)])
                 };
-                // 让下一次主题热重载轮询立即生效。
-                self.next_theme_check = Instant::now();
+                // 让主题热重载在下一帧立即生效。
+                self.wake.mark_theme_dirty();
             }
             TaskEvent::Failed { task, error } => {
                 // 单条目提取失败：临时目录立即回收，不留垃圾。
@@ -1513,6 +1534,7 @@ impl ThzipApp {
         let mut escape = false;
         let mut nav: Option<(RowMove, bool)> = None;
         let mut palette = false;
+        let mut toggle_cursor = false;
         ctx.input_mut(|input| {
             open = input.consume_key(egui::Modifiers::COMMAND, egui::Key::O);
             extract = input.consume_key(egui::Modifiers::COMMAND, egui::Key::E);
@@ -1561,6 +1583,10 @@ impl ThzipApp {
                 if enter_is_free && input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
                     preview = true;
                 }
+                // 空格切换光标行的选中状态（资源管理器习惯）；焦点在控件上时让给控件。
+                if enter_is_free && input.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
+                    toggle_cursor = true;
+                }
             }
         });
 
@@ -1603,6 +1629,17 @@ impl ThzipApp {
         }
         if copy {
             self.copy_selected_names(ctx);
+        }
+        if toggle_cursor {
+            // 空格切换「光标行」：不动锚点、不清其它选择，与资源管理器一致；
+            // 没有光标但有选中时退化为切换第一条选中项。
+            if let Some(index) = self
+                .last_selected
+                .or_else(|| self.selected.iter().next().copied())
+                && !self.selected.remove(&index)
+            {
+                self.selected.insert(index);
+            }
         }
         if escape {
             // 一次 Esc 只退一层：先清搜索，再清选择。
@@ -1800,8 +1837,7 @@ impl eframe::App for ThzipApp {
         }
 
         self.poll_tray(&ctx);
-        self.poll_handoff(&ctx);
-        self.poll_theme(&ctx);
+        self.drain_wake(&ctx);
         self.tick();
 
         crate::ui::hint_banner(self, ui);
@@ -1819,11 +1855,15 @@ impl eframe::App for ThzipApp {
 
         self.maybe_save_settings();
 
-        // 活动任务时 30fps；空闲时也保持低频唤醒，便于 250ms 轮询第二实例的 handoff。
+        // 活动任务 / 待写设置 30fps；空闲时长睡——handoff、主题签名、托盘
+        // 三件轮询已挪到后台唤醒线程，有变化时它会 request_repaint 叫醒我们。
+        // 粒子等帧内主动申请的重绘由 egui 取最小值，不受这里影响。
         let delay = if self.has_active_tasks() || self.settings_dirty {
             Duration::from_millis(33)
         } else {
-            Duration::from_millis(500)
+            // 一小时只是"实际上不再自驱重绘"的意思：任何 OS 输入事件仍会
+            // 立刻产生新帧。
+            Duration::from_secs(3600)
         };
         ctx.request_repaint_after(delay);
     }

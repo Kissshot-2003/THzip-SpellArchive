@@ -123,6 +123,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     if ui
                         .small_button("ⓘ")
                         .on_hover_text(&properties_label)
+                        .accessible_name(properties_label.clone())
                         .clicked()
                     {
                         app.show_properties = true;
@@ -163,7 +164,12 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 if !app.archive_dir.is_empty() {
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("↑").on_hover_text(&go_up).clicked() {
+                        if ui
+                            .button("↑")
+                            .on_hover_text(&go_up)
+                            .accessible_name(go_up.clone())
+                            .clicked()
+                        {
                             app.archive_dir_up();
                         }
                         if ui.link(&app.archive_name).clicked() {

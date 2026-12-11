@@ -44,6 +44,19 @@ impl SortKey {
     }
 }
 
+/// `filtered_entries` 的缓存键：覆盖全部会影响行集的输入。
+/// `entries_gen` 在任何改动 `entries` / `outcomes` 的路径上由
+/// `ThzipApp::invalidate_rows` 递增，见该方法注释。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RowsKey {
+    pub entries_gen: u64,
+    pub search: String,
+    pub archive_dir: String,
+    pub sort_key: SortKey,
+    pub sort_asc: bool,
+    pub only_anomalies: bool,
+}
+
 #[derive(Clone, Copy)]
 pub struct Particle {
     pub pos: egui::Pos2,
@@ -165,11 +178,13 @@ pub struct PendingExtract {
     pub risk_acknowledged: bool,
 }
 
-/// 命令面板状态：只保存是否打开与过滤词，命令清单由 UI 每帧生成。
+/// 命令面板状态：是否打开、过滤词与键盘高亮项（匹配列表下标）。
+/// 命令清单由 UI 每帧生成；过滤词变化时高亮归零。
 #[derive(Default)]
 pub struct CommandPaletteState {
     pub open: bool,
     pub filter: String,
+    pub highlight: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

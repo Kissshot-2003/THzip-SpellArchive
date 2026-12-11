@@ -149,7 +149,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                     ui.add_enabled_ui(pausable, |ui| {
                                         if ui
                                             .add_sized([PAUSE_W, 24.0], egui::Button::new(glyph))
-                                            .on_hover_text(hint)
+                                            .on_hover_text(hint.clone())
+                                            .accessible_name(hint)
                                             .clicked()
                                         {
                                             toggle_pause_id = Some(task.id);
@@ -157,10 +158,12 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                     });
 
                                     let can_cancel = task.active();
+                                    let cancel_label = app.tr.t(TextKey::Cancel);
                                     ui.add_enabled_ui(can_cancel, |ui| {
                                         if ui
                                             .add_sized([CANCEL_W, 24.0], egui::Button::new("×"))
-                                            .on_hover_text(app.tr.t(TextKey::Cancel))
+                                            .on_hover_text(cancel_label.clone())
+                                            .accessible_name(cancel_label)
                                             .clicked()
                                         {
                                             cancel_id = Some(task.id);

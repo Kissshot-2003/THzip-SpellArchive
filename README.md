@@ -9,6 +9,22 @@
 把 zip / 7z / rar / tar 全家桶的读取、解压、创建、测试都收进一个界面，
 并且在面对畸形包、恶意包、超大包时**不丢用户的数据**。
 
+## 界面一览
+
+![主界面 · 灵梦主题](docs/screenshots/main-reimu.png)
+
+打开归档后的三栏界面：左侧文件浏览器、中间虚拟化表格（多选 / 排序 /
+面包屑导航）、底部任务队列；符阵进度条与飘落粒子随主题换皮。
+
+| 魔理沙 · 星尘 | 早苗 · 御币 | 琪露诺 · 冰晶 | 素体 · 无主题 |
+|:---:|:---:|:---:|:---:|
+| ![魔理沙主题](docs/screenshots/theme-marisa.png) | ![早苗主题](docs/screenshots/theme-sanae.png) | ![琪露诺主题](docs/screenshots/theme-cirno.png) | ![素体主题](docs/screenshots/theme-plain.png) |
+
+一套 TOML 主题清单换皮：配色、像素图标、九宫格背景与粒子全部跟主题走，
+设置里可一键导入第三方主题包。命令面板 `Ctrl+K`：
+
+![命令面板](docs/screenshots/command-palette.png)
+
 ```
 thzip-core   零 UI 依赖的核心：类型、trait、安全解压、限额、任务线程池、
              zip / 7z / rar / tar 读写（RAR 只读）、单文件流读取

@@ -22,6 +22,7 @@ mod theme;
 mod tray;
 mod ui;
 mod volume;
+mod wake;
 mod window_place;
 
 use eframe::egui;

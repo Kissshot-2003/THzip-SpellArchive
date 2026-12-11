@@ -32,6 +32,20 @@ impl Command {
         Command::ToggleLanguage,
     ];
 
+    /// 命令面板里显示的快捷键提示；没有全局快捷键的命令返回 None。
+    fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Command::Open => Some("Ctrl+O"),
+            Command::Extract => Some("Ctrl+E"),
+            Command::Test => Some("Ctrl+T"),
+            Command::Pack => Some("Ctrl+P"),
+            Command::RefreshDir => Some("F5"),
+            // Settings / DirUp / Properties / ToggleTheme / ToggleLanguage
+            // 没有全局快捷键：设置与属性从菜单进，DirUp 是表格内 ↑ 键的事。
+            _ => None,
+        }
+    }
+
     fn key(self) -> TextKey {
         match self {
             Command::Open => TextKey::Open,
@@ -97,6 +111,7 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
         .collect();
 
     let mut filter = std::mem::take(&mut app.commands.filter);
+    let mut highlight = app.commands.highlight;
     let mut run = None;
     let mut close = false;
     let title = app.tr.t(TextKey::CommandPalette);
@@ -125,6 +140,10 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
                     );
                     // 打开即聚焦；每帧请求不会打断输入，因为焦点本来就在这个框里。
                     response.request_focus();
+                    // 过滤词一变，高亮回到第一项。
+                    if response.changed() {
+                        highlight = 0;
+                    }
 
                     let needle = filter.trim().to_lowercase();
                     let matches: Vec<(Command, String)> = entries
@@ -136,20 +155,51 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
                         })
                         .map(|(command, zh, _, _)| (*command, zh.clone()))
                         .collect();
+                    // 过滤把列表收短后高亮可能越界；回到最后一项。
+                    if highlight >= matches.len() {
+                        highlight = matches.len().saturating_sub(1);
+                    }
 
                     ui.add_space(6.0);
                     ui.separator();
                     if matches.is_empty() {
                         ui.label(egui::RichText::new(empty).color(palette.text_sub));
                     }
-                    for (command, label) in &matches {
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 26.0],
-                                egui::Button::new(label.clone()).frame(false),
-                            )
-                            .clicked()
-                        {
+                    // 指针本帧是否移动：用于区分「真的悬停过去」与「只是停在那里」。
+                    let pointer_moved = ui.input(|input| input.pointer.delta().length_sq() > 0.0);
+                    for (position, (command, label)) in matches.iter().enumerate() {
+                        let mut row_hover = false;
+                        let mut clicked = false;
+                        ui.horizontal(|ui| {
+                            // 右侧留 96px 给快捷键提示。
+                            let width = (ui.available_width() - 96.0).max(100.0);
+                            let mut button = egui::Button::new(label.clone()).frame(false);
+                            if position == highlight {
+                                button = button.fill(palette.accent_soft).frame(true);
+                            }
+                            let response = ui.add_sized([width, 26.0], button);
+                            clicked = response.clicked();
+                            row_hover = response.hovered();
+                            if let Some(shortcut) = command.shortcut() {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new(shortcut)
+                                                .size(11.0)
+                                                .color(palette.text_sub),
+                                        );
+                                    },
+                                );
+                            }
+                        });
+                        // 鼠标悬停同步键盘高亮：回车执行的永远是看得见的那条。
+                        // 只在指针本帧真的移动时同步——否则鼠标恰好停在某行上时，
+                        // 每帧的 hovered() 会把方向键的高亮按回去，键盘导航像失效。
+                        if row_hover && pointer_moved {
+                            highlight = position;
+                        }
+                        if clicked {
                             run = Some(*command);
                         }
                     }
@@ -157,9 +207,17 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
                     if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                         close = true;
                     }
-                    // 回车执行第一条匹配项：过滤词通常已经收敛到唯一命令。
+                    // ↑↓ 移动高亮；回车执行高亮项，与鼠标点击等价。
+                    if !matches.is_empty() {
+                        if ui.input(|input| input.key_pressed(egui::Key::ArrowDown)) {
+                            highlight = (highlight + 1).min(matches.len() - 1);
+                        }
+                        if ui.input(|input| input.key_pressed(egui::Key::ArrowUp)) {
+                            highlight = highlight.saturating_sub(1);
+                        }
+                    }
                     if ui.input(|input| input.key_pressed(egui::Key::Enter))
-                        && let Some((command, _)) = matches.first()
+                        && let Some((command, _)) = matches.get(highlight)
                     {
                         run = Some(*command);
                     }
@@ -167,6 +225,7 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
         });
 
     app.commands.filter = filter;
+    app.commands.highlight = highlight;
     if let Some(command) = run {
         app.commands.open = false;
         command.run(app, ctx);

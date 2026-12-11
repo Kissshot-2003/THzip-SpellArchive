@@ -174,7 +174,12 @@ pub fn tab_bar(app: &mut ThzipApp, root: &mut egui::Ui) {
                         ui.close();
                     }
                 });
-                if ui.small_button("×").on_hover_text(&close_tab).clicked() {
+                if ui
+                    .small_button("×")
+                    .on_hover_text(&close_tab)
+                    .accessible_name(close_tab.clone())
+                    .clicked()
+                {
                     close = Some(index);
                 }
                 ui.separator();
@@ -318,7 +323,9 @@ fn archive_actions(ui: &mut egui::Ui, app: &mut ThzipApp) {
                 ui.close();
             }
         });
-        menu.response.on_hover_text(label);
+        menu.response
+            .on_hover_text(label.clone())
+            .accessible_name(label);
         if let Some(path) = picked {
             app.open_path(path, None);
         }

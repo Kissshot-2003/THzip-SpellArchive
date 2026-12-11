@@ -16,9 +16,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let mut reduce_motion = app.reduce_motion;
     let mut high_contrast = app.high_contrast;
     let mut remember_password = app.remember_password;
-    let shell_installed = crate::shell_menu::is_installed();
+    // 注册表读数走 500ms 缓存；勾选/取消后由 invalidate_shell_state 刷新。
+    let (shell_installed, classic_menu_on) = app.shell_menu_state();
     let mut shell_want = shell_installed;
-    let classic_menu_on = crate::shell_menu::classic_menu_enabled();
     let mut classic_menu_want = classic_menu_on;
     let mut import_theme = false;
     let mut export_theme = false;
@@ -336,6 +336,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
         app.status = status;
         // 注册表变了，通知资源管理器重读，否则菜单要等下次开 explorer.exe 才更新。
         crate::shell_menu::notify_shell_change();
+        // 缓存立即失效，下一帧复选框反映新状态而不是旧读数。
+        app.invalidate_shell_state();
     }
 
     if classic_menu_want != classic_menu_on {
@@ -347,6 +349,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 .tr
                 .tf(TextKey::ShellMenuFailed, &[("error", &err.to_string())]),
         };
+        app.invalidate_shell_state();
     }
 
     app.show_settings = open;

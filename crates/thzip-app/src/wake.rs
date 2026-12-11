@@ -151,12 +151,15 @@ fn take_handoff(startup: &Mutex<Vec<StartupRequest>>) -> bool {
     }
     let request = StartupRequest::from_handoff(&text);
     let count = request.paths.len();
+    if count == 0 {
+        return false;
+    }
     if let Ok(mut slot) = startup.lock() {
         slot.push(request);
     }
     // 唤醒由调用方负责（返回真即 request_repaint）；
     // 把窗口拉回前台的 ViewportCommand 在 UI 帧的 take_startup 路径里执行。
-    count > 0
+    true
 }
 
 fn tray_events_pending() -> bool {

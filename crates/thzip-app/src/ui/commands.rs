@@ -165,6 +165,8 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
                     if matches.is_empty() {
                         ui.label(egui::RichText::new(empty).color(palette.text_sub));
                     }
+                    // 指针本帧是否移动：用于区分「真的悬停过去」与「只是停在那里」。
+                    let pointer_moved = ui.input(|input| input.pointer.delta().length_sq() > 0.0);
                     for (position, (command, label)) in matches.iter().enumerate() {
                         let mut row_hover = false;
                         let mut clicked = false;
@@ -192,7 +194,9 @@ pub fn show(app: &mut ThzipApp, ctx: &egui::Context) {
                             }
                         });
                         // 鼠标悬停同步键盘高亮：回车执行的永远是看得见的那条。
-                        if row_hover {
+                        // 只在指针本帧真的移动时同步——否则鼠标恰好停在某行上时，
+                        // 每帧的 hovered() 会把方向键的高亮按回去，键盘导航像失效。
+                        if row_hover && pointer_moved {
                             highlight = position;
                         }
                         if clicked {

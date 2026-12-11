@@ -348,6 +348,10 @@ pub enum TextKey {
     RestoreSession,
     ArchiveReloaded,
     HexPreview,
+    Appearance,
+    FollowSystem,
+    ThemeDark,
+    ThemeLight,
 }
 
 impl TextKey {
@@ -645,6 +649,10 @@ impl TextKey {
         TextKey::RestoreSession,
         TextKey::ArchiveReloaded,
         TextKey::HexPreview,
+        TextKey::Appearance,
+        TextKey::FollowSystem,
+        TextKey::ThemeDark,
+        TextKey::ThemeLight,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -941,6 +949,10 @@ impl TextKey {
             TextKey::RestoreSession => "restore_session",
             TextKey::ArchiveReloaded => "archive_reloaded",
             TextKey::HexPreview => "hex_preview",
+            TextKey::Appearance => "appearance",
+            TextKey::FollowSystem => "follow_system",
+            TextKey::ThemeDark => "theme_dark",
+            TextKey::ThemeLight => "theme_light",
         }
     }
 }
@@ -1257,6 +1269,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::RestoreSession => "启动时恢复上次的标签页",
             TextKey::ArchiveReloaded => "归档在磁盘上已更改，已重新加载",
             TextKey::HexPreview => "十六进制预览",
+            TextKey::Appearance => "外观",
+            TextKey::FollowSystem => "跟随系统",
+            TextKey::ThemeDark => "深色",
+            TextKey::ThemeLight => "浅色",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1598,6 +1614,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::RestoreSession => "Restore tabs on startup",
             TextKey::ArchiveReloaded => "Archive changed on disk, reloaded",
             TextKey::HexPreview => "Hex preview",
+            TextKey::Appearance => "Appearance",
+            TextKey::FollowSystem => "Follow system",
+            TextKey::ThemeDark => "Dark",
+            TextKey::ThemeLight => "Light",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1941,6 +1961,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::RestoreSession => "起動時に前回のタブを復元",
             TextKey::ArchiveReloaded => "アーカイブが変更されたため再読み込みしました",
             TextKey::HexPreview => "16 進プレビュー",
+            TextKey::Appearance => "外観",
+            TextKey::FollowSystem => "システムに従う",
+            TextKey::ThemeDark => "ダーク",
+            TextKey::ThemeLight => "ライト",
         },
     }
 }

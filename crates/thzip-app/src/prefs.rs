@@ -138,6 +138,8 @@ pub struct Prefs {
     pub limits: LimitPrefs,
     pub reduce_motion: bool,
     pub high_contrast: bool,
+    /// 外观：None = 跟随系统，Some(false) = 深色，Some(true) = 浅色。
+    pub light_mode: Option<bool>,
     /// 列表只看异常条目（失败/跳过/CRC 不符）。
     pub only_anomalies: bool,
     /// 用 DPAPI 加密保存最近一次输入的密码；默认关闭。
@@ -175,6 +177,7 @@ impl Default for Prefs {
             limits: LimitPrefs::default(),
             reduce_motion: false,
             high_contrast: false,
+            light_mode: None,
             only_anomalies: false,
             remember_password: false,
             recent_archives: Vec::new(),
@@ -389,6 +392,7 @@ mod tests {
         assert!(prefs.column_visibility.is_empty());
         assert!(prefs.restore_session);
         assert!(prefs.session_tabs.is_empty());
+        assert_eq!(prefs.light_mode, None);
         assert_eq!(prefs.schema, super::CURRENT_SCHEMA);
     }
 

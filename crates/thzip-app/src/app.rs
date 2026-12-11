@@ -40,6 +40,8 @@ pub struct ThzipApp {
     pub remember_password: bool,
     pub reduce_motion: bool,
     pub high_contrast: bool,
+    /// 外观：None = 跟随系统，Some(false) = 深色，Some(true) = 浅色。
+    pub light_mode: Option<bool>,
     pub only_anomalies: bool,
     /// 归档表扁平视图：所有条目一次列出，不按目录逐层。
     pub flat_view: bool,
@@ -144,6 +146,7 @@ impl ThzipApp {
         // 显示层开关必须在首次 apply 之前生效，否则启动会闪一下默认配色。
         themes.set_high_contrast(prefs.high_contrast);
         themes.set_reduce_motion(prefs.reduce_motion);
+        themes.set_light(resolve_light_mode(prefs.light_mode));
         themes.ensure_loaded(&cc.egui_ctx);
         let locale = Locale::from_code(&prefs.locale).unwrap_or(Locale::ZhCn);
         let mut tr = Translator::new();
@@ -171,6 +174,7 @@ impl ThzipApp {
             remember_password: prefs.remember_password,
             reduce_motion: prefs.reduce_motion,
             high_contrast: prefs.high_contrast,
+            light_mode: prefs.light_mode,
             only_anomalies: prefs.only_anomalies,
             flat_view: prefs.flat_view,
             column_visibility: prefs.column_visibility.clone(),
@@ -352,6 +356,16 @@ impl ThzipApp {
         }
         self.high_contrast = enabled;
         self.themes.set_high_contrast(enabled);
+        self.themes.apply(ctx);
+        self.touch_settings();
+    }
+
+    /// 切换外观（跟随系统 / 深色 / 浅色）并立即重应用样式。
+    /// 不做「值相同就跳过」的优化：调用方（设置页）只在确实变化时调用，
+    /// 而跟随系统解析后可能相同、偏好本身却变了，仍需落盘。
+    pub fn set_light_mode(&mut self, mode: Option<bool>, ctx: &egui::Context) {
+        self.light_mode = mode;
+        self.themes.set_light(resolve_light_mode(mode));
         self.themes.apply(ctx);
         self.touch_settings();
     }
@@ -699,6 +713,7 @@ impl ThzipApp {
             limits: crate::prefs::LimitPrefs::from_limits(&self.limits),
             reduce_motion: self.reduce_motion,
             high_contrast: self.high_contrast,
+            light_mode: self.light_mode,
             only_anomalies: self.only_anomalies,
             flat_view: self.flat_view,
             column_visibility: self.column_visibility.clone(),
@@ -2026,6 +2041,26 @@ fn file_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// 外观偏好 → 实际是否浅色。None 跟随系统（Windows 读 AppsUseLightTheme）。
+pub(crate) fn resolve_light_mode(mode: Option<bool>) -> bool {
+    mode.unwrap_or_else(system_prefers_light)
+}
+
+fn system_prefers_light() -> bool {
+    #[cfg(windows)]
+    {
+        winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
+            .map(|value| value != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn cjk_font_bytes() -> Option<Vec<u8>> {

@@ -356,6 +356,10 @@ pub enum TextKey {
     AddBookmark,
     RemoveBookmark,
     History,
+    ConvertFormat,
+    TaskConvert,
+    ConvertingTo,
+    ConvertSummary,
 }
 
 impl TextKey {
@@ -661,6 +665,10 @@ impl TextKey {
         TextKey::AddBookmark,
         TextKey::RemoveBookmark,
         TextKey::History,
+        TextKey::ConvertFormat,
+        TextKey::TaskConvert,
+        TextKey::ConvertingTo,
+        TextKey::ConvertSummary,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -965,6 +973,10 @@ impl TextKey {
             TextKey::AddBookmark => "add_bookmark",
             TextKey::RemoveBookmark => "remove_bookmark",
             TextKey::History => "history",
+            TextKey::ConvertFormat => "convert_format",
+            TextKey::TaskConvert => "task_convert",
+            TextKey::ConvertingTo => "converting_to",
+            TextKey::ConvertSummary => "convert_summary",
         }
     }
 }
@@ -1289,6 +1301,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::AddBookmark => "添加书签",
             TextKey::RemoveBookmark => "删除书签",
             TextKey::History => "历史",
+            TextKey::ConvertFormat => "转换格式",
+            TextKey::TaskConvert => "转换 {name}",
+            TextKey::ConvertingTo => "正在转换到 {path}",
+            TextKey::ConvertSummary => "转换完成：{entries} 个条目，{bytes}",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1638,6 +1654,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::AddBookmark => "Add bookmark",
             TextKey::RemoveBookmark => "Remove bookmark",
             TextKey::History => "History",
+            TextKey::ConvertFormat => "Convert format",
+            TextKey::TaskConvert => "Convert {name}",
+            TextKey::ConvertingTo => "Converting to {path}",
+            TextKey::ConvertSummary => "Converted: {entries} entries, {bytes}",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1989,6 +2009,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::AddBookmark => "ブックマークを追加",
             TextKey::RemoveBookmark => "ブックマークを削除",
             TextKey::History => "履歴",
+            TextKey::ConvertFormat => "形式を変換",
+            TextKey::TaskConvert => "{name} を変換",
+            TextKey::ConvertingTo => "{path} に変換中",
+            TextKey::ConvertSummary => "変換完了：{entries} 件、{bytes}",
         },
     }
 }

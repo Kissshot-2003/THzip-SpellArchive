@@ -1713,6 +1713,24 @@ impl ThzipApp {
                 self.wake.mark_theme_dirty();
                 self.request_attention = true;
             }
+            TaskEvent::Converted { task, path, report } => {
+                let summary = self.tr.tf(
+                    TextKey::ConvertSummary,
+                    &[
+                        ("entries", &report.entries.to_string()),
+                        ("bytes", &crate::ui::format_bytes(report.bytes_out)),
+                    ],
+                );
+                if let Some(view) = self.task_mut(task) {
+                    view.phase = TaskPhase::Done;
+                    view.progress = 1.0;
+                    view.detail = Some(summary.clone());
+                }
+                // 输出归档放进最近列表，方便从菜单打开。
+                self.remember_recent(path);
+                self.status = summary;
+                self.request_attention = true;
+            }
             TaskEvent::Failed { task, error } => {
                 // 单条目提取失败：临时目录立即回收，不留垃圾。
                 if let Some(pending) = self.pending_entry.take_if(|pending| pending.task == task) {

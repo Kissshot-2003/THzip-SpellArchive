@@ -12,12 +12,12 @@ use crate::error::{ArchiveError, FailReason};
 use crate::limits::Limits;
 use crate::plan::{DecisionTable, ExtractPlan, OverwritePolicy, ResolvedAction};
 use crate::reader::{ArchiveReader, ExtractSink};
-use crate::safety::{ExtractDirSink, MemorySink, VerifySink};
+use crate::safety::{ExtractDirSink, MemorySink, TempDir, VerifySink};
 use crate::secret::SecretString;
 use crate::task::event::{CancelToken, TaskEvent, TaskId, TaskPhase};
 use crate::task::worker;
 use crate::types::{ArchiveEntry, ArchiveKind, EntryId, Method};
-use crate::writer::{SevenZOptions, scan_inputs, write_entries};
+use crate::writer::{SevenZOptions, scan_dir_contents, scan_inputs, write_entries};
 
 /// 打开后的归档由 UI 与 worker 共享；worker 执行解压 / 测试时短暂持锁。
 pub type SharedReader = Arc<Mutex<Box<dyn ArchiveReader>>>;
@@ -85,6 +85,18 @@ pub enum TaskOp {
         target: PathBuf,
         limits: Limits,
     },
+    /// 把已打开的归档转换成另一种格式：解到临时目录，再按目标格式重新打包。
+    /// 输出走 AtomicFile，失败/取消时原目标不变。
+    Convert {
+        reader: SharedReader,
+        output: PathBuf,
+        kind: ArchiveKind,
+        method: Method,
+        password: Option<SecretString>,
+        sevenz: SevenZOptions,
+        comment: Option<String>,
+        limits: Limits,
+    },
 }
 
 impl TaskOp {
@@ -96,6 +108,7 @@ impl TaskOp {
             TaskOp::Pack { output, .. } => Some(output),
             TaskOp::Rewrite { path, .. } => Some(path),
             TaskOp::InstallTheme { target, .. } => Some(target),
+            TaskOp::Convert { output, .. } => Some(output),
             TaskOp::Extract { plan, .. } => Some(&plan.root),
             TaskOp::ExtractEntry { target, .. } => Some(target),
             _ => None,
@@ -814,6 +827,192 @@ fn run_task(
                                 task,
                                 report: Arc::new(report),
                                 append,
+                            },
+                        );
+                        send(
+                            tx,
+                            TaskEvent::PhaseChanged {
+                                task,
+                                phase: TaskPhase::Done,
+                            },
+                        );
+                    }
+                    Err(err) => {
+                        send(
+                            tx,
+                            TaskEvent::Failed {
+                                task,
+                                error: err.reason(),
+                            },
+                        );
+                    }
+                },
+                Err(err) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: err.reason(),
+                        },
+                    );
+                }
+            }
+        }
+        TaskOp::Convert {
+            reader,
+            output,
+            kind,
+            method,
+            password,
+            sevenz,
+            comment,
+            limits,
+        } => {
+            send(
+                tx,
+                TaskEvent::PhaseChanged {
+                    task,
+                    phase: TaskPhase::Running,
+                },
+            );
+            // 1. 解到临时目录，保留原条目名（plan 同时做路径净化与限额检查）。
+            let temp = match TempDir::create("thzip-convert") {
+                Ok(temp) => temp,
+                Err(err) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: FailReason::Io {
+                                detail: err.to_string(),
+                            },
+                        },
+                    );
+                    return Ok(());
+                }
+            };
+            let plan = {
+                let guard = lock_reader(&reader);
+                let ids: Vec<EntryId> = guard.entries().iter().map(|entry| entry.id).collect();
+                guard.plan(&ids, temp.path(), &limits)
+            };
+            let plan = match plan {
+                Ok(plan) => plan,
+                Err(err) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: err.reason(),
+                        },
+                    );
+                    return Ok(());
+                }
+            };
+            send(
+                tx,
+                TaskEvent::Started {
+                    task,
+                    total_bytes: plan.total_bytes,
+                    total_entries: plan.items.len() as u32,
+                },
+            );
+            // 临时目录是空的，不存在真正的冲突；Overwrite 只是让计划里的
+            // 每个条目都能写出去。
+            let decisions = DecisionTable {
+                default: OverwritePolicy::Overwrite,
+                per_entry: Default::default(),
+            };
+            {
+                let sink =
+                    ExtractDirSink::with_control(&plan, &decisions, limits, Some(cancel.clone()));
+                let mut sink = ProgressSink::new(sink, tx.clone(), task);
+                let mut guard = lock_reader(&reader);
+                if let Err(err) = guard.extract(&plan, &decisions, cancel, &mut sink) {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: err.reason(),
+                        },
+                    );
+                    return Ok(());
+                }
+            }
+
+            // 2. 按目标格式重新打包临时目录的内容。
+            let entries = match scan_dir_contents(temp.path(), &limits) {
+                Ok(entries) => entries,
+                Err(err) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: err.reason(),
+                        },
+                    );
+                    return Ok(());
+                }
+            };
+            let created = backend::create_writer_with_options(
+                &output,
+                kind,
+                method,
+                password.as_ref(),
+                sevenz,
+            );
+            let mut writer = match created {
+                Ok(writer) => writer,
+                Err(err) => {
+                    send(
+                        tx,
+                        TaskEvent::Failed {
+                            task,
+                            error: err.reason(),
+                        },
+                    );
+                    return Ok(());
+                }
+            };
+            if kind == ArchiveKind::Zip
+                && let Some(text) = comment.as_deref()
+                && let Err(err) = writer.set_comment(text)
+            {
+                send(
+                    tx,
+                    TaskEvent::Failed {
+                        task,
+                        error: err.reason(),
+                    },
+                );
+                return Ok(());
+            }
+            let progress_state = std::cell::RefCell::new((Instant::now(), 0u64));
+            let progress_tx = tx.clone();
+            let progress = |done: u64| {
+                let mut state = progress_state.borrow_mut();
+                let (last_time, last_bytes) = *state;
+                if last_time.elapsed().as_millis() >= 100
+                    || done.saturating_sub(last_bytes) >= 1_048_576
+                {
+                    *state = (Instant::now(), done);
+                    let _ = progress_tx.send(TaskEvent::Progress {
+                        task,
+                        processed_compressed: 0,
+                        written: done,
+                        entry: None,
+                    });
+                }
+            };
+            match write_entries(writer.as_mut(), &entries, Some(method), cancel, &progress) {
+                Ok(()) => match writer.finish() {
+                    Ok(report) => {
+                        send(
+                            tx,
+                            TaskEvent::Converted {
+                                task,
+                                path: output,
+                                report: Arc::new(report),
                             },
                         );
                         send(

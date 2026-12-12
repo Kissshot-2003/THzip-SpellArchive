@@ -15,6 +15,7 @@ use eframe::egui;
 use crate::app::ThzipApp;
 use crate::i18n::TextKey;
 use crate::theme::{Palette, ResKey};
+use thzip_core::types::ArchiveKind;
 
 pub fn card_frame(palette: &Palette) -> egui::Frame {
     egui::Frame::default()
@@ -366,6 +367,23 @@ fn archive_actions(ui: &mut egui::Ui, app: &mut ThzipApp) {
     if action_button(ui, app, ResKey::BtnPack, pack).clicked() {
         app.open_pack_dialog();
     }
+
+    // 格式转换：把当前归档转成另一种容器（输出另存，原包不动）。
+    let convert = app.tr.t(TextKey::ConvertFormat);
+    ui.add_enabled_ui(has_archive, |ui| {
+        ui.menu_button(&convert, |ui| {
+            for (kind, extension, label) in [
+                (ArchiveKind::Zip, "zip", "zip"),
+                (ArchiveKind::SevenZ, "7z", "7z"),
+                (ArchiveKind::TarGz, "tar.gz", "tar.gz"),
+            ] {
+                if ui.button(label).clicked() {
+                    app.convert_archive_dialog(kind, extension);
+                    ui.close();
+                }
+            }
+        });
+    });
 
     ui.add_enabled_ui(has_archive, |ui| {
         let test = app.tr.t(TextKey::TestArchive);

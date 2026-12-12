@@ -4,3 +4,6 @@
 *.tmp
 .thzip-spellarchive.*
 config/
+
+# 生成的 winget / Scoop 清单（模板在 packaging/ 下）
+packaging/out/

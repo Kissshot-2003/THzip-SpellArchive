@@ -7,7 +7,7 @@ use thzip_core::safety::write_atomic;
 use crate::limit_fields::{LimitField, normalize};
 
 /// 当前配置 schema。新增字段时递增，并在 `load` 里补迁移。
-pub const CURRENT_SCHEMA: u32 = 9;
+pub const CURRENT_SCHEMA: u32 = 10;
 
 /// 打包任务模板：只保存格式与压缩参数，绝不保存密码。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -159,6 +159,8 @@ pub struct Prefs {
     pub bookmarks: Vec<String>,
     /// 最近访问过的目录，最新的在前；只用于导航。
     pub history: Vec<String>,
+    /// 归档表右侧常驻预览窗格。
+    pub preview_pane: bool,
 }
 
 impl Default for Prefs {
@@ -191,6 +193,7 @@ impl Default for Prefs {
             session_tabs: Vec::new(),
             bookmarks: Vec::new(),
             history: Vec::new(),
+            preview_pane: false,
         }
     }
 }
@@ -401,6 +404,7 @@ mod tests {
         assert!(prefs.bookmarks.is_empty());
         assert!(prefs.history.is_empty());
         assert_eq!(prefs.light_mode, None);
+        assert!(!prefs.preview_pane);
         assert_eq!(prefs.schema, super::CURRENT_SCHEMA);
     }
 

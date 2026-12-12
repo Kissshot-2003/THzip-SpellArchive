@@ -64,6 +64,10 @@ pub struct ThzipApp {
     pub bookmarks: Vec<String>,
     /// 最近访问过的目录，最新的在前。
     pub history: Vec<String>,
+    /// 归档表右侧常驻预览窗格（与弹窗预览共用 `preview` 状态）。
+    pub preview_pane: bool,
+    /// 已为哪个条目发起过预览加载：目录等不可预览的条目不会每帧重试。
+    pub preview_attempt: Option<thzip_core::types::EntryId>,
 
     pub archive_name: String,
     pub archive_kind: Option<ArchiveKind>,
@@ -201,6 +205,8 @@ impl ThzipApp {
             recent_archives: prefs.recent_archives.iter().map(PathBuf::from).collect(),
             bookmarks: prefs.bookmarks.clone(),
             history: prefs.history.clone(),
+            preview_pane: prefs.preview_pane,
+            preview_attempt: None,
             archive_name: String::new(),
             archive_kind: None,
             archive_path: None,
@@ -831,6 +837,7 @@ impl ThzipApp {
                 .collect(),
             bookmarks: self.bookmarks.clone(),
             history: self.history.clone(),
+            preview_pane: self.preview_pane,
         }
     }
 
@@ -2120,6 +2127,8 @@ impl eframe::App for ThzipApp {
         crate::ui::status_bar(self, ui);
         crate::ui::file_browser::show(self, ui);
         crate::ui::task_panel::show(self, ui);
+        // 右侧预览窗格必须在 CentralPanel 之前挂上。
+        crate::ui::preview_pane::show(self, ui);
         crate::ui::archive_view::show(self, ui);
         crate::ui::dialogs::show(self, &ctx);
         crate::ui::settings::show(self, ui);

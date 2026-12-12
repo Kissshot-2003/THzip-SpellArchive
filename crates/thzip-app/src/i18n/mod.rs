@@ -360,6 +360,9 @@ pub enum TextKey {
     TaskConvert,
     ConvertingTo,
     ConvertSummary,
+    PreviewPane,
+    PreviewSelectHint,
+    Close,
 }
 
 impl TextKey {
@@ -669,6 +672,9 @@ impl TextKey {
         TextKey::TaskConvert,
         TextKey::ConvertingTo,
         TextKey::ConvertSummary,
+        TextKey::PreviewPane,
+        TextKey::PreviewSelectHint,
+        TextKey::Close,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -977,6 +983,9 @@ impl TextKey {
             TextKey::TaskConvert => "task_convert",
             TextKey::ConvertingTo => "converting_to",
             TextKey::ConvertSummary => "convert_summary",
+            TextKey::PreviewPane => "preview_pane",
+            TextKey::PreviewSelectHint => "preview_select_hint",
+            TextKey::Close => "close",
         }
     }
 }
@@ -1305,6 +1314,9 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::TaskConvert => "转换 {name}",
             TextKey::ConvertingTo => "正在转换到 {path}",
             TextKey::ConvertSummary => "转换完成：{entries} 个条目，{bytes}",
+            TextKey::PreviewPane => "预览",
+            TextKey::PreviewSelectHint => "选择单个条目查看预览",
+            TextKey::Close => "关闭",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1658,6 +1670,9 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::TaskConvert => "Convert {name}",
             TextKey::ConvertingTo => "Converting to {path}",
             TextKey::ConvertSummary => "Converted: {entries} entries, {bytes}",
+            TextKey::PreviewPane => "Preview",
+            TextKey::PreviewSelectHint => "Select a single entry to preview",
+            TextKey::Close => "Close",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -2013,6 +2028,9 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::TaskConvert => "{name} を変換",
             TextKey::ConvertingTo => "{path} に変換中",
             TextKey::ConvertSummary => "変換完了：{entries} 件、{bytes}",
+            TextKey::PreviewPane => "プレビュー",
+            TextKey::PreviewSelectHint => "単一の項目を選択するとプレビュー表示",
+            TextKey::Close => "閉じる",
         },
     }
 }

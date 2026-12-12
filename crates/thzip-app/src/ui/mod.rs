@@ -4,6 +4,7 @@ pub mod dialogs;
 pub mod file_browser;
 pub mod nine_patch;
 pub mod particles;
+pub mod preview_pane;
 pub mod settings;
 #[cfg(test)]
 mod smoke;

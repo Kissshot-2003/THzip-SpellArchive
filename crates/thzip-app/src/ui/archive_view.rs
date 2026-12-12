@@ -199,6 +199,18 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         if ui.toggle_value(&mut app.flat_view, &flat_label).changed() {
                             app.touch_settings();
                         }
+                        // 停靠式预览窗格：单选条目时自动加载。
+                        let preview_label = app.tr.t(TextKey::PreviewPane);
+                        if ui
+                            .toggle_value(&mut app.preview_pane, &preview_label)
+                            .changed()
+                        {
+                            app.touch_settings();
+                            if !app.preview_pane {
+                                app.preview = None;
+                                app.preview_attempt = None;
+                            }
+                        }
                         // 列显示/隐藏：名称与标记列固定，中间 6 列可关。
                         ui.menu_button(&columns_label, |ui| {
                             let columns = [

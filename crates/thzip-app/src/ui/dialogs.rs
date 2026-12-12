@@ -134,16 +134,93 @@ fn properties(app: &mut ThzipApp, ctx: &egui::Context) {
     }
 }
 
+/// 预览内容的静态标签（弹窗与停靠窗格共用）。
+pub struct PreviewLabels {
+    loading: String,
+    binary: String,
+    hex: String,
+    truncated: String,
+}
+
+pub fn preview_labels(app: &ThzipApp) -> PreviewLabels {
+    PreviewLabels {
+        loading: app.tr.t(TextKey::PreviewLoading),
+        binary: app.tr.t(TextKey::PreviewBinary),
+        hex: app.tr.t(TextKey::HexPreview),
+        truncated: app.tr.t(TextKey::PreviewTruncated),
+    }
+}
+
+/// 渲染预览内容：图片 > 文本 > 十六进制转储。
+pub fn preview_body(
+    ui: &mut egui::Ui,
+    preview: &mut crate::app::PreviewView,
+    palette: &crate::theme::Palette,
+    labels: &PreviewLabels,
+) {
+    if preview.loading {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(labels.loading.clone());
+        });
+        return;
+    }
+    if let Some(reason) = &preview.failed {
+        ui.label(egui::RichText::new(reason.to_string()).color(palette.error));
+    }
+    if preview.texture.is_none()
+        && let Some((size, rgba)) = &preview.image
+    {
+        let image = egui::ColorImage::from_rgba_unmultiplied(*size, rgba);
+        preview.texture = Some(ui.ctx().load_texture(
+            "preview-image",
+            image,
+            egui::TextureOptions::LINEAR,
+        ));
+    }
+    if let Some(texture) = &preview.texture {
+        let texture_size = texture.size_vec2();
+        let available = ui.available_size();
+        let scale = (available.x / texture_size.x)
+            .min(available.y / texture_size.y)
+            .min(1.0);
+        ui.image((texture.id(), texture_size * scale));
+    } else if let Some(text) = &preview.text {
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(text).monospace()).selectable(true));
+            });
+    } else {
+        // 二进制条目：给十六进制转储，比一句「无法预览」有用。
+        ui.horizontal(|ui| {
+            ui.label(labels.binary.clone());
+            ui.label(format_bytes(preview.data.len() as u64));
+            ui.label(egui::RichText::new(labels.hex.clone()).strong());
+        });
+        // 512 KiB 全量转储会把 UI 拖死；16 KiB 足够看清文件头。
+        const HEX_LIMIT: usize = 16 * 1024;
+        let data = &preview.data[..preview.data.len().min(HEX_LIMIT)];
+        let dump = hex_dump(data);
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(dump).monospace()).selectable(true));
+            });
+    }
+    if preview.truncated {
+        ui.label(egui::RichText::new(labels.truncated.clone()).color(palette.warning));
+    }
+}
+
 fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {
-    if app.preview.is_none() {
+    // 停靠窗格打开时弹窗不再重复显示同一内容。
+    if app.preview.is_none() || app.preview_pane {
         return;
     }
     let palette = app.themes.palette();
     let title_prefix = app.tr.t(TextKey::Preview);
-    let loading = app.tr.t(TextKey::PreviewLoading);
-    let binary = app.tr.t(TextKey::PreviewBinary);
-    let hex_label = app.tr.t(TextKey::HexPreview);
-    let truncated_note = app.tr.t(TextKey::PreviewTruncated);
+    let labels = preview_labels(app);
     let prev_label = app.tr.t(TextKey::PreviousEntry);
     let next_label = app.tr.t(TextKey::NextEntry);
     let name = app
@@ -203,65 +280,7 @@ fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {
                 }
             });
             ui.separator();
-            if preview.loading {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(loading.clone());
-                });
-                return;
-            }
-            if let Some(reason) = &preview.failed {
-                ui.label(egui::RichText::new(reason.to_string()).color(palette.error));
-            }
-            if preview.texture.is_none()
-                && let Some((size, rgba)) = &preview.image
-            {
-                let image = egui::ColorImage::from_rgba_unmultiplied(*size, rgba);
-                preview.texture = Some(ui.ctx().load_texture(
-                    "preview-image",
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
-            if let Some(texture) = &preview.texture {
-                let texture_size = texture.size_vec2();
-                let available = ui.available_size();
-                let scale = (available.x / texture_size.x)
-                    .min(available.y / texture_size.y)
-                    .min(1.0);
-                ui.image((texture.id(), texture_size * scale));
-            } else if let Some(text) = &preview.text {
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(text).monospace())
-                                .selectable(true),
-                        );
-                    });
-            } else {
-                // 二进制条目：给十六进制转储，比一句「无法预览」有用。
-                ui.horizontal(|ui| {
-                    ui.label(binary.clone());
-                    ui.label(format_bytes(preview.data.len() as u64));
-                    ui.label(egui::RichText::new(hex_label.clone()).strong());
-                });
-                // 512 KiB 全量转储会把 UI 拖死；16 KiB 足够看清文件头。
-                const HEX_LIMIT: usize = 16 * 1024;
-                let data = &preview.data[..preview.data.len().min(HEX_LIMIT)];
-                let dump = hex_dump(data);
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(dump).monospace())
-                                .selectable(true),
-                        );
-                    });
-            }
-            if preview.truncated {
-                ui.label(egui::RichText::new(truncated_note.clone()).color(palette.warning));
-            }
+            preview_body(ui, preview, &palette, &labels);
         });
     if let Some(index) = navigate {
         app.preview_entry(index);

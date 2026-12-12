@@ -5,11 +5,15 @@ THzip 的 Windows 资源管理器外壳扩展：一个 COM 服务器 DLL，
 
 设计文档：`docs/design/win11-context-menu.md`（在 UI 收尾 PR 中）。
 
-## 当前进度（M1）
+## 当前进度（M1–M2）
 
 - `DllGetClassObject` / `DllCanUnloadNow` 导出，类工厂只产出命令对象。
-- `IExplorerCommand`：标题、启用状态、对选中的多个文件启动主程序。
-- 单元测试在进程内实例化命令对象并读取标题，验证 vtable 与引用计数。
+- 根命令 `IExplorerCommand`：标题、启用状态、`EnumSubCommands` 返回 4 个子命令。
+- 子命令：打开归档 / 解压到当前文件夹 / 解压到单独文件夹 / 添加到 zip，
+  分别对应主程序的 `--extract-here` / `--extract-to` / `--add` 命令行。
+- 菜单文案按 `prefs.toml` 的 `locale` 本地化（zh-CN / en-US / ja-JP），
+  每进程读一次。
+- 单元测试在进程内实例化命令对象、枚举子命令并读取标题，验证 vtable 与引用计数。
 
 ## 构建
 

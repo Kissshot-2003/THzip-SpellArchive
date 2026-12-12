@@ -50,22 +50,51 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
 }
 
-/// 仅供测试：通过 IUnknown 指针拿回命令对象并读标题，
-/// 验证 vtable 布局与引用计数。
+/// 仅供测试：通过接口方法调用验证 vtable 布局、枚举器与引用计数。
 #[cfg(test)]
 mod tests {
-    use windows::Win32::UI::Shell::IExplorerCommand;
+    use windows::Win32::Foundation::{S_FALSE, S_OK};
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{IEnumExplorerCommand, IExplorerCommand};
 
     use crate::command::{CLSID_THZIP_COMMAND, ExplorerCommand};
+
+    fn title_of(command: &IExplorerCommand) -> String {
+        let title = unsafe { command.GetTitle(None) }.expect("GetTitle should succeed");
+        let text = unsafe { title.to_string() }.expect("title should be valid utf-16");
+        unsafe { CoTaskMemFree(Some(title.0 as *const core::ffi::c_void)) };
+        text
+    }
 
     #[test]
     fn command_object_exposes_title() {
         let command: IExplorerCommand = ExplorerCommand.into();
-        let title = unsafe { command.GetTitle(None) }.expect("GetTitle should succeed");
-        let text = unsafe { title.to_string() }.expect("title should be valid utf-16");
-        assert!(!text.is_empty());
+        assert!(!title_of(&command).is_empty());
         // CLSID 已固定，不能随手改：稀疏包清单里引用的就是它。
         assert_ne!(CLSID_THZIP_COMMAND, windows::core::GUID::zeroed());
         drop(command);
+    }
+
+    #[test]
+    fn enumerates_four_sub_commands() {
+        let command: IExplorerCommand = ExplorerCommand.into();
+        let enumerator: IEnumExplorerCommand =
+            unsafe { command.EnumSubCommands() }.expect("sub commands");
+        let mut items: [Option<IExplorerCommand>; 4] = Default::default();
+        let hr = unsafe { enumerator.Next(&mut items, None) };
+        assert_eq!(hr, S_OK);
+        for item in items.into_iter().flatten() {
+            assert!(!title_of(&item).is_empty());
+        }
+        // 取完后再取返回 S_FALSE。
+        let mut none: [Option<IExplorerCommand>; 1] = Default::default();
+        let hr = unsafe { enumerator.Next(&mut none, None) };
+        assert_eq!(hr, S_FALSE);
+        // Reset 之后又能取到第一条。
+        unsafe { enumerator.Reset() }.expect("reset");
+        let mut first: [Option<IExplorerCommand>; 1] = Default::default();
+        let hr = unsafe { enumerator.Next(&mut first, None) };
+        assert_eq!(hr, S_OK);
+        assert!(first[0].is_some());
     }
 }

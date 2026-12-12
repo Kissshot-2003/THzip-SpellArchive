@@ -28,8 +28,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - uses: taiki-e/install-action@nextest
+
       - name: Test
-        run: cargo test --workspace
+        run: cargo nextest run --workspace
+
+      # nextest 不跑 doctest；当前为 0，保留这步防止将来添加后漏跑。
+      - name: Doc tests
+        run: cargo test --workspace --doc
 
       - name: Build CLI
         run: cargo build -p thzip-cli --release

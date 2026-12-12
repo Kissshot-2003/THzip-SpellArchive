@@ -1,0 +1,37 @@
+name: Mutants
+
+# 变异测试：对 thzip-core 逐个引入小变异，测试全绿说明该处逻辑没有被
+# 测试真正兜住。耗时以小时计，因此每周一跑一次 + 手动触发，不进 PR 门禁。
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutants:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@cargo-mutants
+
+      - name: Run mutation tests on thzip-core
+        # 超时按单个变异体算：一个变异体编译 + 跑测试。
+        run: cargo mutants -p thzip-core --timeout 120 --build-timeout 600 --jobs 2
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-out
+          path: mutants.out
+          if-no-files-found: ignore

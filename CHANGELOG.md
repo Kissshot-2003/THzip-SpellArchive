@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+### 工程 / 分发
+
+- **CI 测试提速**：`.config/nextest.toml` + `cargo nextest run --workspace`（保留 doctest 步骤，
+  长路径测试单独放宽超时）。
+- **每周变异测试**：`mutants.yml` 定时对 `thzip-core` 跑 cargo-mutants，
+  存活的变异体说明测试没兜住该处逻辑，报告作为 artifact 上传。
+- **发布产物可验证**：release 工作流签发 SLSA 构建来源证明
+  （`actions/attest-build-provenance`），并上传 `SHA256SUMS-release.txt`。
+- **基准回归对比**：`scripts/bench-compare.ps1` 在基线 ref（默认 main）与当前分支各跑一遍
+  criterion，`critcmp` 对比，超过 20% 的变慢让任务失败；`bench.yml` 手动触发。
+- **winget / Scoop 清单**：`packaging/` 下提供模板与 `scripts/update-packaging.ps1`，
+  按发布产物生成填好版本与哈希的清单（winget 1.10 清单已用 `winget validate` 实测通过）；
+  提交步骤见 `packaging/README.md`。
+- **ARM64 构建**：登记为待办。本机缺少 ARM64 的 `cl.exe`，C 依赖无法交叉编译验证，
+  不做未经验证的发布配置。
+
 ### 性能（UI 每帧开销）
 
 - **归档表行集缓存**：`filtered_entries` 此前每个可见帧都全量重算——10k 条目

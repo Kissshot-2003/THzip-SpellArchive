@@ -1,0 +1,29 @@
+{
+    "version": "__VERSION__",
+    "description": "THzip-SpellArchive: Touhou-themed archive manager (GUI + CLI)",
+    "homepage": "https://github.com/Kissshot-2003/THzip-SpellArchive",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Kissshot-2003/THzip-SpellArchive/releases/download/v__VERSION__/THzip-SpellArchive.zip",
+            "hash": "__SHA256_ZIP__"
+        }
+    },
+    "bin": [
+        "THzip-SpellArchive/thzip.exe",
+        "THzip-SpellArchive/thzip-spellarchive.exe"
+    ],
+    "shortcuts": [
+        ["THzip-SpellArchive/thzip-spellarchive.exe", "THzip-SpellArchive"]
+    ],
+    "checkver": {
+        "github": "https://github.com/Kissshot-2003/THzip-SpellArchive"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Kissshot-2003/THzip-SpellArchive/releases/download/v$version/THzip-SpellArchive.zip"
+            }
+        }
+    }
+}

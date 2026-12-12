@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: Kissshot2003.THzip
+PackageVersion: __VERSION__
+PackageLocale: zh-CN
+Publisher: Kissshot-2003
+PublisherUrl: https://github.com/Kissshot-2003
+PackageName: THzip-SpellArchive
+PackageUrl: https://github.com/Kissshot-2003/THzip-SpellArchive
+License: MIT
+LicenseUrl: https://github.com/Kissshot-2003/THzip-SpellArchive/blob/main/LICENSE
+ShortDescription: 东方 Project 同人主题的归档管理器（zip / 7z / rar / tar）
+Description: 支持 zip / 7z / rar / tar 家族读写与安全解压的 Windows 桌面归档工具，带 GUI 与 CLI。
+Tags:
+  - archive
+  - zip
+  - 7z
+  - rar
+  - tar
+  - compression
+  - extractor
+  - touhou
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

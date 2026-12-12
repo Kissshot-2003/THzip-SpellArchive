@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.10.0.schema.json
+PackageIdentifier: Kissshot2003.THzip
+PackageVersion: __VERSION__
+DefaultLocale: zh-CN
+ManifestType: version
+ManifestVersion: 1.10.0

@@ -18,6 +18,7 @@ mod prefs;
 mod secret_store;
 mod shell_menu;
 mod startup;
+mod taskbar;
 mod theme;
 mod tray;
 mod ui;

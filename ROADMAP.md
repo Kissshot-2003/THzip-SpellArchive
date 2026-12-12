@@ -110,6 +110,9 @@
       所有动注册表的测试用进程内互斥锁串行，避免并行测试互相删键。
 - [x] 文档定稿：README 能力表、HANDOVER、本路线图、CHANGELOG 与测试计数同步
 - [ ] 干净 Win10 / Win11 各装一遍，SmartScreen 无拦截（依赖上面的证书）
+- [x] 发布可验证性：构建来源证明（attest-build-provenance）+ `SHA256SUMS-release.txt`
+- [x] winget / Scoop 清单模板与生成脚本（`packaging/`，winget 清单经 `winget validate` 实测）
+- [ ] ARM64 构建（需要 ARM64 C 工具链；本机缺少 ARM64 `cl.exe`，暂不发布未验证的配置）
 
 **退出标准**：无管理员权限可安装；卸载无残留；日志与崩溃落盘正常。
 

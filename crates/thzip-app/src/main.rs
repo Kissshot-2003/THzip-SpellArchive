@@ -11,6 +11,7 @@
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 mod app;
+mod clipboard_files;
 mod i18n;
 mod limit_fields;
 mod logging;

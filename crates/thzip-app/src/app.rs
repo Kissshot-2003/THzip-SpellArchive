@@ -114,6 +114,8 @@ pub struct ThzipApp {
     pending_open: Option<(TaskId, PathBuf)>,
     /// 本次运行创建的嵌套提取临时目录；退出时清理，异常退出由启动清扫兜底。
     nested_temps: Vec<PathBuf>,
+    /// 「复制为文件」任务：完成后把临时目录里的文件放进剪贴板。
+    pending_clipboard: Option<(TaskId, PathBuf)>,
 
     pub runner: TaskRunner,
     pub tasks: Vec<TaskView>,
@@ -245,6 +247,7 @@ impl ThzipApp {
             pending_entry: None,
             pending_open: None,
             nested_temps: Vec::new(),
+            pending_clipboard: None,
             runner: TaskRunner::new(2),
             tasks: Vec::new(),
             pending_password: None,
@@ -1258,7 +1261,67 @@ impl ThzipApp {
         self.status = self.tr.t(TextKey::Prechecking);
     }
 
-    /// 删除归档内选中的条目：确认后关闭当前 reader，后台重写并重新打开。
+    /// 删除归档内选中的条目：确认后关闭当前 reader，后台重写并重新打开。    /// 把选中条目解到临时目录并放进剪贴板（CF_HDROP），之后可直接粘贴。
+    pub fn copy_selected_to_clipboard(&mut self) {
+        crate::logging::info_fields(
+            "clipboard",
+            "copy requested",
+            &[("selected", &self.selected.len().to_string())],
+        );
+        let Some(reader) = self.reader.clone() else {
+            self.status = self.tr.t(TextKey::EmptyArchive);
+            return;
+        };
+        if self.selected.is_empty() {
+            self.status = self.tr.t(TextKey::SelectBeforeCopy);
+            return;
+        }
+        let Some(temp) = Self::nested_temp_dir() else {
+            self.status = self.tr.t(TextKey::TempDirFailed);
+            return;
+        };
+        let ids: Vec<u32> = self
+            .selected
+            .iter()
+            .filter_map(|&index| self.entries.get(index))
+            .map(|entry| entry.id)
+            .collect();
+        // 预检在 UI 线程直接算：只做路径净化与元数据检查，不读包体。
+        let plan = match reader.lock() {
+            Ok(guard) => guard.plan(&ids, &temp, &self.limits),
+            Err(_) => return,
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(err) => {
+                let reason = err.reason();
+                self.status = crate::i18n::errors::reason(self.locale, &reason);
+                return;
+            }
+        };
+        let decisions = DecisionTable {
+            default: OverwritePolicy::Overwrite,
+            per_entry: Default::default(),
+        };
+        let handle = self.runner.submit(TaskOp::Extract {
+            reader,
+            plan: std::sync::Arc::new(plan),
+            decisions,
+            limits: self.limits,
+        });
+        let task = handle.id;
+        self.push_task(handle, self.tr.t(TextKey::CopyFiles));
+        // 临时目录保留到进程退出：粘贴可能发生在解压完成很久之后。
+        self.nested_temps.push(temp.clone());
+        self.pending_clipboard = Some((task, temp));
+        crate::logging::info_fields(
+            "clipboard",
+            "copy task started",
+            &[("entries", &ids.len().to_string())],
+        );
+        self.status = self.tr.t(TextKey::CopyingToClipboard);
+    }
+
     pub fn delete_selected_entries(&mut self) {
         let Some(path) = self.archive_path.clone() else {
             self.status = self.tr.t(TextKey::EmptyArchive).to_owned();
@@ -1526,6 +1589,27 @@ impl ThzipApp {
                 self.invalidate_rows();
                 self.request_attention = true;
                 self.status = self.tr.tf(TextKey::TaskFinished, &[("summary", &summary)]);
+                // 「复制为文件」：解压完成后把临时目录里的文件放进剪贴板。
+                if let Some((_, temp)) = self.pending_clipboard.take_if(|(id, _)| *id == task) {
+                    let files = collect_files(&temp);
+                    let count = files.len().to_string();
+                    if crate::clipboard_files::set_files(&files) {
+                        crate::logging::info_fields("clipboard", "files set", &[("count", &count)]);
+                        // 粘贴可能发生在程序退出之后：这个临时目录不随退出删除，
+                        // 交给启动清扫（前缀 + 年龄 24h）回收。
+                        self.nested_temps.retain(|path| path != &temp);
+                        self.status = self
+                            .tr
+                            .tf(TextKey::CopiedFilesToClipboard, &[("count", &count)]);
+                    } else {
+                        crate::logging::warn_fields(
+                            "clipboard",
+                            "set files failed",
+                            &[("count", &count)],
+                        );
+                        self.status = self.tr.t(TextKey::ClipboardFailed);
+                    }
+                }
             }
             TaskEvent::PackFinished {
                 task,
@@ -1809,7 +1893,7 @@ impl ThzipApp {
         let (mut open, mut extract, mut pack, mut test, mut search) =
             (false, false, false, false, false);
         let (mut select_all, mut delete, mut rename, mut refresh) = (false, false, false, false);
-        let (mut copy, mut preview) = (false, false);
+        let (mut copy, mut preview, mut copy_files) = (false, false, false);
         let (mut close_tab, mut next_tab, mut prev_tab) = (false, false, false);
         let mut escape = false;
         let mut nav: Option<(RowMove, bool)> = None;
@@ -1825,6 +1909,14 @@ impl ThzipApp {
             palette = input.consume_key(egui::Modifiers::COMMAND, egui::Key::K);
             if !typing {
                 select_all = input.consume_key(egui::Modifiers::COMMAND, egui::Key::A);
+                // Ctrl+Shift+C 先于 Ctrl+C 判断：把选中条目解成真实文件进剪贴板。
+                copy_files = input.consume_key(
+                    egui::Modifiers {
+                        shift: true,
+                        ..egui::Modifiers::COMMAND
+                    },
+                    egui::Key::C,
+                );
                 copy = input.consume_key(egui::Modifiers::COMMAND, egui::Key::C);
                 delete = input.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
                 rename = input.consume_key(egui::Modifiers::NONE, egui::Key::F2);
@@ -1909,6 +2001,9 @@ impl ThzipApp {
         }
         if copy {
             self.copy_selected_names(ctx);
+        }
+        if copy_files {
+            self.copy_selected_to_clipboard();
         }
         if toggle_cursor {
             // 空格切换「光标行」：不动锚点、不清其它选择，与资源管理器一致；
@@ -2208,6 +2303,27 @@ fn file_name(path: &std::path::Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// 递归收集目录下的所有文件（剪贴板 CF_HDROP 只接受文件路径）。
+fn collect_files(root: &std::path::Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in read.flatten() {
+            let path = item.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
 }
 
 /// 外观偏好 → 实际是否浅色。None 跟随系统（Windows 读 AppsUseLightTheme）。

@@ -33,6 +33,7 @@ enum MenuAction {
     SelectAll,
     ClearSelection,
     Properties,
+    CopyFiles,
 }
 
 pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
@@ -65,6 +66,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let open_nested_label = app.tr.t(TextKey::OpenNested);
     let open_with_label = app.tr.t(TextKey::OpenWithDefault);
     let copy_name_label = app.tr.t(TextKey::CopyName);
+    let copy_files_label = app.tr.t(TextKey::CopyFiles);
     let enter_folder_label = app.tr.t(TextKey::EnterFolder);
     let locate_folder_label = app.tr.t(TextKey::LocateInFolder);
     let properties_label = app.tr.t(TextKey::Properties);
@@ -737,6 +739,10 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                 ui.ctx().copy_text(text);
                                 ui.close();
                             }
+                            if ui.button(&copy_files_label).clicked() {
+                                menu_action = Some(MenuAction::CopyFiles);
+                                ui.close();
+                            }
                             if ui.button(&properties_label).clicked() {
                                 menu_action = Some(MenuAction::Properties);
                                 ui.close();
@@ -793,6 +799,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     app.last_selected = None;
                 }
                 Some(MenuAction::Properties) => app.show_properties = true,
+                Some(MenuAction::CopyFiles) => app.copy_selected_to_clipboard(),
                 None => {}
             }
             if let Some(dir) = enter_dir {

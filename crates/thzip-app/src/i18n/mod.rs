@@ -363,6 +363,11 @@ pub enum TextKey {
     PreviewPane,
     PreviewSelectHint,
     Close,
+    CopyFiles,
+    SelectBeforeCopy,
+    CopyingToClipboard,
+    CopiedFilesToClipboard,
+    ClipboardFailed,
 }
 
 impl TextKey {
@@ -675,6 +680,11 @@ impl TextKey {
         TextKey::PreviewPane,
         TextKey::PreviewSelectHint,
         TextKey::Close,
+        TextKey::CopyFiles,
+        TextKey::SelectBeforeCopy,
+        TextKey::CopyingToClipboard,
+        TextKey::CopiedFilesToClipboard,
+        TextKey::ClipboardFailed,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -986,6 +996,11 @@ impl TextKey {
             TextKey::PreviewPane => "preview_pane",
             TextKey::PreviewSelectHint => "preview_select_hint",
             TextKey::Close => "close",
+            TextKey::CopyFiles => "copy_files",
+            TextKey::SelectBeforeCopy => "select_before_copy",
+            TextKey::CopyingToClipboard => "copying_to_clipboard",
+            TextKey::CopiedFilesToClipboard => "copied_files_to_clipboard",
+            TextKey::ClipboardFailed => "clipboard_failed",
         }
     }
 }
@@ -1317,6 +1332,11 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PreviewPane => "预览",
             TextKey::PreviewSelectHint => "选择单个条目查看预览",
             TextKey::Close => "关闭",
+            TextKey::CopyFiles => "复制为文件",
+            TextKey::SelectBeforeCopy => "请先选择要复制的条目",
+            TextKey::CopyingToClipboard => "正在准备剪贴板文件…",
+            TextKey::CopiedFilesToClipboard => "已复制 {count} 个文件，可在资源管理器粘贴",
+            TextKey::ClipboardFailed => "无法写入剪贴板",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1673,6 +1693,11 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PreviewPane => "Preview",
             TextKey::PreviewSelectHint => "Select a single entry to preview",
             TextKey::Close => "Close",
+            TextKey::CopyFiles => "Copy as files",
+            TextKey::SelectBeforeCopy => "Select entries to copy first",
+            TextKey::CopyingToClipboard => "Preparing files for the clipboard…",
+            TextKey::CopiedFilesToClipboard => "Copied {count} files, paste in Explorer",
+            TextKey::ClipboardFailed => "Could not write to the clipboard",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -2031,6 +2056,13 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::PreviewPane => "プレビュー",
             TextKey::PreviewSelectHint => "単一の項目を選択するとプレビュー表示",
             TextKey::Close => "閉じる",
+            TextKey::CopyFiles => "ファイルとしてコピー",
+            TextKey::SelectBeforeCopy => "コピーする項目を選択してください",
+            TextKey::CopyingToClipboard => "クリップボード用のファイルを準備中…",
+            TextKey::CopiedFilesToClipboard => {
+                "{count} 個のファイルをコピーしました。エクスプローラーに貼り付けできます"
+            }
+            TextKey::ClipboardFailed => "クリップボードに書き込めませんでした",
         },
     }
 }

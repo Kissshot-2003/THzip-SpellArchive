@@ -60,6 +60,10 @@ pub struct ThzipApp {
     pub dir_filter: String,
     /// 最近打开的归档，最新的在前。
     pub recent_archives: Vec<PathBuf>,
+    /// 文件浏览器书签（目录绝对路径）。
+    pub bookmarks: Vec<String>,
+    /// 最近访问过的目录，最新的在前。
+    pub history: Vec<String>,
 
     pub archive_name: String,
     pub archive_kind: Option<ArchiveKind>,
@@ -195,6 +199,8 @@ impl ThzipApp {
             dir_edit: None,
             dir_filter: String::new(),
             recent_archives: prefs.recent_archives.iter().map(PathBuf::from).collect(),
+            bookmarks: prefs.bookmarks.clone(),
+            history: prefs.history.clone(),
             archive_name: String::new(),
             archive_kind: None,
             archive_path: None,
@@ -823,6 +829,8 @@ impl ThzipApp {
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect(),
+            bookmarks: self.bookmarks.clone(),
+            history: self.history.clone(),
         }
     }
 
@@ -896,6 +904,7 @@ impl ThzipApp {
         if let Some(parent) = self.dir.parent() {
             self.dir = parent.to_path_buf();
             self.refresh_dir();
+            self.record_history();
             self.touch_settings();
         }
     }
@@ -903,9 +912,37 @@ impl ThzipApp {
     pub fn navigate(&mut self, path: PathBuf) {
         self.dir = path;
         self.refresh_dir();
+        self.record_history();
         let dir = self.dir.display().to_string();
         self.status = self.tr.tf(TextKey::DirectoryStatus, &[("path", &dir)]);
         self.touch_settings();
+    }
+
+    /// 记录当前目录到历史（去重、最新的在前、上限 20）。
+    fn record_history(&mut self) {
+        let text = self.dir.display().to_string();
+        self.history.retain(|item| item != &text);
+        self.history.insert(0, text);
+        self.history.truncate(20);
+    }
+
+    /// 收藏 / 取消收藏当前目录。
+    pub fn toggle_bookmark_current(&mut self) {
+        let text = self.dir.display().to_string();
+        if let Some(index) = self.bookmarks.iter().position(|item| item == &text) {
+            self.bookmarks.remove(index);
+        } else {
+            self.bookmarks.insert(0, text);
+            self.bookmarks.truncate(20);
+        }
+        self.touch_settings();
+    }
+
+    pub fn remove_bookmark(&mut self, index: usize) {
+        if index < self.bookmarks.len() {
+            self.bookmarks.remove(index);
+            self.touch_settings();
+        }
     }
 
     /// 最近打开列表的上限：再多的条目在菜单里也翻不完。

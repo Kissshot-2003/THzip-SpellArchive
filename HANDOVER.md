@@ -230,7 +230,7 @@ spell_archive/
 | `app/pack.rs` | 打包对话框、模板应用/保存/删除、输出格式识别 |
 | `app/relocate.rs` | 重命名/移动/批量模板/正则改名、失败摘要 |
 | `app/tests.rs` | 排序、搜索与改名单元测试 |
-| `prefs.rs` | schema 8 配置（含排序键、窗口大小与位置、列宽、最近打开、打包模板）、handoff、日志路径 |
+| `prefs.rs` | schema 9 配置（含排序键、窗口大小与位置、列宽、最近打开、打包模板）、handoff、日志路径 |
 | `logging.rs` | 文本日志 + panic hook，5 MiB 轮转 |
 | `i18n/mod.rs` | zh-CN / en-US 全量文案 + 主题覆盖 + 标准术语开关 + `{name}` 占位符格式化 + 完整性测试 |
 | `i18n/errors.rs` | `FailReason` 的中文/英文翻译；密码相关标记 |
@@ -251,7 +251,7 @@ main
  └─ run_native（首实例）
      └─ ThzipApp::new
          ├─ install_cjk_fonts          # simhei.ttf → Deng.ttf
-         ├─ Prefs::load()              # %APPDATA%\THzip-SpellArchive\prefs.toml（schema 8）
+         ├─ Prefs::load()              # %APPDATA%\THzip-SpellArchive\prefs.toml（schema 9）
          ├─ ThemeStore::load()         # 扫描主题 + 解析纹理路径（不解码）
          ├─ 按 prefs.theme 选中主题
          ├─ themes.ensure_loaded(ctx)  # 只解码当前主题的 PNG
@@ -649,17 +649,17 @@ UV 与目标矩形必须同时按比例裁剪；只裁 UV 会把左侧比例拉�
   带 `unins000.exe` / `unins000.dat` 的 Inno 安装版不算便携，继续用 `%APPDATA%`。
 - 改名迁移：新路径不存在时读取旧 `%APPDATA%\SpellArchive\prefs.toml`，解析后立即写入新路径；
   旧文件保留不删除，便于回退。
-- 当前 schema 8；字段：`theme`、`locale`、`prefer_standard`、`show_hint`、`close_to_tray`、
+- 当前 schema 9；字段：`theme`、`locale`、`prefer_standard`、`show_hint`、`close_to_tray`、
   `last_dir`、`sort_key`、`sort_asc`、`window_size`、`window_pos`、`column_widths`、
   `pack_templates`、`limits`、`reduce_motion`、`high_contrast`、`only_anomalies`、
   `remember_password`、`recent_archives`、`flat_view`、`column_visibility`、
-  `restore_session`、`session_tabs`。
+  `restore_session`、`session_tabs`、`bookmarks`、`history`。
 - `session_tabs` 只在启动恢复时打开实际存在的文件；内层归档的临时路径不入列。
   活动标签页排在首位，恢复时倒序打开，最后回到原来的活动页。
 - 归档文件被外部改动时：`wake.rs` 线程每秒 stat 一次当前包，变更标志由 UI 在空闲时消费
   并自动重载；`set_archive_watch` 在打开/切页/关页时同步观察目标并清旧标志，
   避免本程序自己的重写触发多余重载。
-- schema 1–4 读取时自动升级到 5（缺失字段由 serde default 补齐）；schema 8 起新增字段同样由 default 补齐。
+- schema 1–4 读取时自动升级到 5（缺失字段由 serde default 补齐）；schema 9 起新增字段同样由 default 补齐。
 - `pack_templates` 只保存格式 / 压缩参数，**绝不保存密码**。
 - `window_size` 在启动时作为 `NativeOptions.inner_size` 恢复；只存尺寸不存位置，避免换显示器后
   窗口跑出屏幕。拖动窗口后 400ms 防抖写盘。

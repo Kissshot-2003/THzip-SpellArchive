@@ -352,6 +352,10 @@ pub enum TextKey {
     FollowSystem,
     ThemeDark,
     ThemeLight,
+    Bookmarks,
+    AddBookmark,
+    RemoveBookmark,
+    History,
 }
 
 impl TextKey {
@@ -653,6 +657,10 @@ impl TextKey {
         TextKey::FollowSystem,
         TextKey::ThemeDark,
         TextKey::ThemeLight,
+        TextKey::Bookmarks,
+        TextKey::AddBookmark,
+        TextKey::RemoveBookmark,
+        TextKey::History,
     ];
 
     /// 与 theme.toml `[text_map]` 的 key 一一对应。
@@ -953,6 +961,10 @@ impl TextKey {
             TextKey::FollowSystem => "follow_system",
             TextKey::ThemeDark => "theme_dark",
             TextKey::ThemeLight => "theme_light",
+            TextKey::Bookmarks => "bookmarks",
+            TextKey::AddBookmark => "add_bookmark",
+            TextKey::RemoveBookmark => "remove_bookmark",
+            TextKey::History => "history",
         }
     }
 }
@@ -1273,6 +1285,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::FollowSystem => "跟随系统",
             TextKey::ThemeDark => "深色",
             TextKey::ThemeLight => "浅色",
+            TextKey::Bookmarks => "书签",
+            TextKey::AddBookmark => "添加书签",
+            TextKey::RemoveBookmark => "删除书签",
+            TextKey::History => "历史",
         },
         Locale::EnUs => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1618,6 +1634,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::FollowSystem => "Follow system",
             TextKey::ThemeDark => "Dark",
             TextKey::ThemeLight => "Light",
+            TextKey::Bookmarks => "Bookmarks",
+            TextKey::AddBookmark => "Add bookmark",
+            TextKey::RemoveBookmark => "Remove bookmark",
+            TextKey::History => "History",
         },
         Locale::JaJp => match key {
             TextKey::AppTitle => "THzip-SpellArchive",
@@ -1965,6 +1985,10 @@ pub fn builtin(locale: Locale, key: TextKey) -> &'static str {
             TextKey::FollowSystem => "システムに従う",
             TextKey::ThemeDark => "ダーク",
             TextKey::ThemeLight => "ライト",
+            TextKey::Bookmarks => "ブックマーク",
+            TextKey::AddBookmark => "ブックマークを追加",
+            TextKey::RemoveBookmark => "ブックマークを削除",
+            TextKey::History => "履歴",
         },
     }
 }

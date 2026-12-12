@@ -282,3 +282,52 @@ pub(crate) fn kind_for_output(path: &std::path::Path) -> Option<ArchiveKind> {
     }
     None
 }
+
+impl ThzipApp {
+    /// 归档格式转换：选输出位置后提交后台任务
+    /// （解到临时目录 → 按目标格式重新打包，输出原子替换）。
+    pub fn convert_archive_dialog(&mut self, kind: ArchiveKind, extension: &str) {
+        let Some(reader) = self.reader.clone() else {
+            self.status = self.tr.t(TextKey::EmptyArchive);
+            return;
+        };
+        let start = self
+            .archive_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.dir.clone());
+        let stem = self
+            .archive_path
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "archive".to_owned());
+        let Some(output) = rfd::FileDialog::new()
+            .set_directory(start)
+            .set_file_name(format!("{stem}.{extension}"))
+            .save_file()
+        else {
+            return;
+        };
+        let handle = self.runner.submit(TaskOp::Convert {
+            reader,
+            output: output.clone(),
+            kind,
+            // 与打包一致：zip 用 Deflate，其它后端自行映射（7z → LZMA2）。
+            method: Method::Deflate,
+            password: None,
+            sevenz: SevenZOptions {
+                threads: 0,
+                ..SevenZOptions::default()
+            },
+            comment: None,
+            limits: self.limits,
+        });
+        let name = file_name(&output);
+        let task_name = self.tr.tf(TextKey::TaskConvert, &[("name", &name)]);
+        self.push_task(handle, task_name);
+        let output_text = output.display().to_string();
+        self.status = self.tr.tf(TextKey::ConvertingTo, &[("path", &output_text)]);
+    }
+}

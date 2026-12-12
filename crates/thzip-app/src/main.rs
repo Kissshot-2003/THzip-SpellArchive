@@ -11,6 +11,7 @@
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 mod app;
+mod clipboard_files;
 mod i18n;
 mod limit_fields;
 mod logging;
@@ -18,6 +19,7 @@ mod prefs;
 mod secret_store;
 mod shell_menu;
 mod startup;
+mod taskbar;
 mod theme;
 mod tray;
 mod ui;

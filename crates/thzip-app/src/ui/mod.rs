@@ -4,6 +4,7 @@ pub mod dialogs;
 pub mod file_browser;
 pub mod nine_patch;
 pub mod particles;
+pub mod preview_pane;
 pub mod settings;
 #[cfg(test)]
 mod smoke;
@@ -15,6 +16,7 @@ use eframe::egui;
 use crate::app::ThzipApp;
 use crate::i18n::TextKey;
 use crate::theme::{Palette, ResKey};
+use thzip_core::types::ArchiveKind;
 
 pub fn card_frame(palette: &Palette) -> egui::Frame {
     egui::Frame::default()
@@ -341,12 +343,48 @@ fn archive_actions(ui: &mut egui::Ui, app: &mut ThzipApp) {
         {
             app.begin_extract_dialog();
         }
+        // 免目录选择器的两种常用目的地：解压到当前目录 / 解压到同名文件夹。
+        let here = app.tr.t(TextKey::ExtractHere);
+        let to_folder = app.tr.t(TextKey::ExtractToFolder);
+        let mut target = None;
+        ui.menu_button("▾", |ui| {
+            if ui.button(&here).clicked() {
+                target = Some(false);
+                ui.close();
+            }
+            if ui.button(&to_folder).clicked() {
+                target = Some(true);
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text(extract_standard);
+        if let (Some(separate), Some(path)) = (target, app.archive_path.clone()) {
+            app.begin_extract_to(crate::startup::extract_target(&path, separate));
+        }
     });
 
     let pack = app.tr.t(TextKey::Pack);
     if action_button(ui, app, ResKey::BtnPack, pack).clicked() {
         app.open_pack_dialog();
     }
+
+    // 格式转换：把当前归档转成另一种容器（输出另存，原包不动）。
+    let convert = app.tr.t(TextKey::ConvertFormat);
+    ui.add_enabled_ui(has_archive, |ui| {
+        ui.menu_button(&convert, |ui| {
+            for (kind, extension, label) in [
+                (ArchiveKind::Zip, "zip", "zip"),
+                (ArchiveKind::SevenZ, "7z", "7z"),
+                (ArchiveKind::TarGz, "tar.gz", "tar.gz"),
+            ] {
+                if ui.button(label).clicked() {
+                    app.convert_archive_dialog(kind, extension);
+                    ui.close();
+                }
+            }
+        });
+    });
 
     ui.add_enabled_ui(has_archive, |ui| {
         let test = app.tr.t(TextKey::TestArchive);

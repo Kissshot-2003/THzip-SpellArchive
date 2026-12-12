@@ -33,6 +33,13 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let classic_menu_note = app.tr.t(TextKey::ShellClassicMenuNote);
     let reduce_motion_label = app.tr.t(TextKey::ReduceMotion);
     let high_contrast_label = app.tr.t(TextKey::HighContrast);
+    let restore_session_label = app.tr.t(TextKey::RestoreSession);
+    let prev_restore_session = app.restore_session;
+    let appearance_label = app.tr.t(TextKey::Appearance);
+    let follow_system = app.tr.t(TextKey::FollowSystem);
+    let theme_dark = app.tr.t(TextKey::ThemeDark);
+    let theme_light = app.tr.t(TextKey::ThemeLight);
+    let prev_light_mode = app.light_mode;
     let remember_label = app.tr.t(TextKey::RememberPassword);
     let remember_note = app.tr.t(TextKey::RememberPasswordNote);
     let limits_title = app.tr.t(TextKey::LimitsTitle);
@@ -184,6 +191,29 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             });
 
             ui.add_space(14.0);
+            ui.label(
+                egui::RichText::new(appearance_label)
+                    .size(14.0)
+                    .strong()
+                    .color(palette.accent),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let current = match app.light_mode {
+                    None => follow_system.clone(),
+                    Some(false) => theme_dark.clone(),
+                    Some(true) => theme_light.clone(),
+                };
+                egui::ComboBox::from_id_salt("appearance_mode")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut app.light_mode, None, follow_system);
+                        ui.selectable_value(&mut app.light_mode, Some(false), theme_dark);
+                        ui.selectable_value(&mut app.light_mode, Some(true), theme_light);
+                    });
+            });
+
+            ui.add_space(14.0);
             ui.checkbox(&mut app.close_to_tray, close_to_tray_label);
             if cfg!(windows) {
                 ui.add_space(4.0);
@@ -201,6 +231,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             ui.add_space(8.0);
             ui.checkbox(&mut reduce_motion, reduce_motion_label);
             ui.checkbox(&mut high_contrast, high_contrast_label);
+            ui.checkbox(&mut app.restore_session, restore_session_label);
             ui.checkbox(&mut remember_password, remember_label);
             if remember_password {
                 ui.label(
@@ -292,6 +323,10 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     }
     app.set_reduce_motion(reduce_motion, &ctx);
     app.set_high_contrast(high_contrast, &ctx);
+    if app.light_mode != prev_light_mode {
+        let mode = app.light_mode;
+        app.set_light_mode(mode, &ctx);
+    }
     if remember_password != app.remember_password {
         app.remember_password = remember_password;
         // 关掉时立刻删掉密文，避免"开关已关但文件还在"造成误解。
@@ -302,6 +337,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     }
     app.sync_locale();
     if app.tr.prefer_standard != prev_standard || app.close_to_tray != prev_close_to_tray {
+        app.touch_settings();
+    }
+    if app.restore_session != prev_restore_session {
         app.touch_settings();
     }
 

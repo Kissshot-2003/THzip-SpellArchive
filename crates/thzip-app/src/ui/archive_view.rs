@@ -33,6 +33,7 @@ enum MenuAction {
     SelectAll,
     ClearSelection,
     Properties,
+    CopyFiles,
 }
 
 pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
@@ -65,6 +66,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let open_nested_label = app.tr.t(TextKey::OpenNested);
     let open_with_label = app.tr.t(TextKey::OpenWithDefault);
     let copy_name_label = app.tr.t(TextKey::CopyName);
+    let copy_files_label = app.tr.t(TextKey::CopyFiles);
     let enter_folder_label = app.tr.t(TextKey::EnterFolder);
     let locate_folder_label = app.tr.t(TextKey::LocateInFolder);
     let properties_label = app.tr.t(TextKey::Properties);
@@ -78,6 +80,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let col_crc = app.tr.t(TextKey::ColCrc);
     let col_flags = app.tr.t(TextKey::ColFlags);
     let only_anomalies_label = app.tr.t(TextKey::OnlyAnomalies);
+    let flat_label = app.tr.t(TextKey::FlatView);
+    let columns_label = app.tr.t(TextKey::ColumnsMenu);
     let no_matches = app.tr.t(TextKey::NoMatches);
     let crc_mismatch_hint = app.tr.t(TextKey::CrcMismatch);
     let sort_hint = app.tr.t(TextKey::SortHint);
@@ -193,6 +197,39 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         {
                             app.touch_settings();
                         }
+                        // 扁平视图：整包一次列出，忽略目录层级。
+                        if ui.toggle_value(&mut app.flat_view, &flat_label).changed() {
+                            app.touch_settings();
+                        }
+                        // 停靠式预览窗格：单选条目时自动加载。
+                        let preview_label = app.tr.t(TextKey::PreviewPane);
+                        if ui
+                            .toggle_value(&mut app.preview_pane, &preview_label)
+                            .changed()
+                        {
+                            app.touch_settings();
+                            if !app.preview_pane {
+                                app.preview = None;
+                                app.preview_attempt = None;
+                            }
+                        }
+                        // 列显示/隐藏：名称与标记列固定，中间 6 列可关。
+                        ui.menu_button(&columns_label, |ui| {
+                            let columns = [
+                                (1, &col_size),
+                                (2, &col_packed),
+                                (3, &col_ratio),
+                                (4, &col_method),
+                                (5, &col_time),
+                                (6, &col_crc),
+                            ];
+                            for (index, label) in columns {
+                                let mut visible = app.column_visible(index);
+                                if ui.checkbox(&mut visible, label).changed() {
+                                    app.set_column_visible(index, visible);
+                                }
+                            }
+                        });
                         ui.separator();
                         if ui.button(&select_all).clicked() {
                             app.select_all_filtered();
@@ -419,8 +456,11 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         .at_least(if compact { 150.0 } else { 160.0 })
                         .clip(true),
                 );
-            for width in &widths[1..] {
-                builder = builder.column(Column::initial(*width).clip(true));
+            // 中间 6 列按可见性添加；名称（上）与标记（remainder，下）固定。
+            for (index, width) in widths.iter().enumerate().skip(1) {
+                if app.column_visible(index) {
+                    builder = builder.column(Column::initial(*width).clip(true));
+                }
             }
             // 键盘移动后把目标行滚进视野；只消费一次，鼠标滚动不受影响。
             if let Some(scroll) = app.scroll_to_row.take() {
@@ -439,60 +479,25 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                             &mut header_click,
                         );
                     });
-                    header.col(|ui| {
-                        sort_header(
-                            ui,
-                            app,
-                            SortKey::Size,
-                            &col_size,
-                            &sort_hint,
-                            &mut header_click,
-                        );
-                    });
-                    header.col(|ui| {
-                        sort_header(
-                            ui,
-                            app,
-                            SortKey::Packed,
-                            &col_packed,
-                            &sort_hint,
-                            &mut header_click,
-                        );
-                    });
-                    header.col(|ui| {
-                        sort_header(
-                            ui,
-                            app,
-                            SortKey::Ratio,
-                            &col_ratio,
-                            &sort_hint,
-                            &mut header_click,
-                        );
-                    });
-                    header.col(|ui| {
-                        sort_header(
-                            ui,
-                            app,
-                            SortKey::Method,
-                            &col_method,
-                            &sort_hint,
-                            &mut header_click,
-                        );
-                    });
-                    header.col(|ui| {
-                        sort_header(
-                            ui,
-                            app,
-                            SortKey::Time,
-                            &col_time,
-                            &sort_hint,
-                            &mut header_click,
-                        );
-                    });
-                    header.col(|ui| {
-                        // CRC 不参与排序：它是校验值，排序没有语义。
-                        ui.strong(&col_crc);
-                    });
+                    for (index, key, text) in [
+                        (1, SortKey::Size, &col_size),
+                        (2, SortKey::Packed, &col_packed),
+                        (3, SortKey::Ratio, &col_ratio),
+                        (4, SortKey::Method, &col_method),
+                        (5, SortKey::Time, &col_time),
+                    ] {
+                        if app.column_visible(index) {
+                            header.col(|ui| {
+                                sort_header(ui, app, key, text, &sort_hint, &mut header_click);
+                            });
+                        }
+                    }
+                    if app.column_visible(6) {
+                        header.col(|ui| {
+                            // CRC 不参与排序：它是校验值，排序没有语义。
+                            ui.strong(&col_crc);
+                        });
+                    }
                     header.col(|ui| {
                         ui.strong(&col_flags);
                     });
@@ -557,51 +562,64 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                             ui.label(guard.text.clone());
                         });
 
-                        row.col(|ui| {
-                            ui.label(format_bytes(entry.size));
-                        });
-                        row.col(|ui| {
-                            ui.label(
-                                entry
-                                    .packed
-                                    .map(format_bytes)
-                                    .unwrap_or_else(|| "—".to_owned()),
-                            );
-                        });
-                        row.col(|ui| {
-                            ui.label(
-                                entry
-                                    .ratio()
-                                    .map(|ratio| format!("{ratio:.1}x"))
-                                    .unwrap_or_else(|| "—".to_owned()),
-                            );
-                        });
-                        row.col(|ui| {
-                            let method = match entry.method {
-                                Method::Unknown(code) if code != 99 => unknown_method.clone(),
-                                _ => entry.method.label().to_owned(),
-                            };
-                            ui.label(method);
-                        });
-                        row.col(|ui| {
-                            ui.label(crate::ui::format_time(entry.mtime));
-                        });
-                        row.col(|ui| {
-                            let text = entry
-                                .crc32
-                                .map(|crc| format!("{crc:08X}"))
-                                .unwrap_or_else(|| "—".to_owned());
-                            let mismatch = app.outcomes.crc_mismatch.contains(&entry.id);
-                            let color = if mismatch {
-                                palette.error
-                            } else {
-                                palette.text_sub
-                            };
-                            let response = ui.label(egui::RichText::new(text).color(color));
-                            if mismatch {
-                                response.on_hover_text(&crc_mismatch_hint);
-                            }
-                        });
+                        if app.column_visible(1) {
+                            row.col(|ui| {
+                                ui.label(format_bytes(entry.size));
+                            });
+                        }
+                        if app.column_visible(2) {
+                            row.col(|ui| {
+                                ui.label(
+                                    entry
+                                        .packed
+                                        .map(format_bytes)
+                                        .unwrap_or_else(|| "—".to_owned()),
+                                );
+                            });
+                        }
+                        if app.column_visible(3) {
+                            row.col(|ui| {
+                                ui.label(
+                                    entry
+                                        .ratio()
+                                        .map(|ratio| format!("{ratio:.1}x"))
+                                        .unwrap_or_else(|| "—".to_owned()),
+                                );
+                            });
+                        }
+                        if app.column_visible(4) {
+                            row.col(|ui| {
+                                let method = match entry.method {
+                                    Method::Unknown(code) if code != 99 => unknown_method.clone(),
+                                    _ => entry.method.label().to_owned(),
+                                };
+                                ui.label(method);
+                            });
+                        }
+                        if app.column_visible(5) {
+                            row.col(|ui| {
+                                ui.label(crate::ui::format_time(entry.mtime));
+                            });
+                        }
+                        if app.column_visible(6) {
+                            row.col(|ui| {
+                                let text = entry
+                                    .crc32
+                                    .map(|crc| format!("{crc:08X}"))
+                                    .unwrap_or_else(|| "—".to_owned());
+                                let mismatch = app.outcomes.crc_mismatch.contains(&entry.id);
+                                let color = if mismatch {
+                                    palette.error
+                                } else {
+                                    palette.text_sub
+                                };
+                                let response =
+                                    ui.label(egui::RichText::new(text).color(color));
+                                if mismatch {
+                                    response.on_hover_text(&crc_mismatch_hint);
+                                }
+                            });
+                        }
                         row.col(|ui| {
                             if entry.encrypted && lock_icon.is_none() {
                                 ui.label(egui::RichText::new(&flag_locked).color(palette.warning));
@@ -721,6 +739,10 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                                 ui.ctx().copy_text(text);
                                 ui.close();
                             }
+                            if ui.button(&copy_files_label).clicked() {
+                                menu_action = Some(MenuAction::CopyFiles);
+                                ui.close();
+                            }
                             if ui.button(&properties_label).clicked() {
                                 menu_action = Some(MenuAction::Properties);
                                 ui.close();
@@ -777,6 +799,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     app.last_selected = None;
                 }
                 Some(MenuAction::Properties) => app.show_properties = true,
+                Some(MenuAction::CopyFiles) => app.copy_selected_to_clipboard(),
                 None => {}
             }
             if let Some(dir) = enter_dir {
@@ -787,17 +810,31 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             }
 
             // 列宽只在非紧凑布局下持久化；紧凑布局是按窗口宽度算出来的临时值。
-            if !compact && measured.len() >= 7 {
-                let widths = measured;
+            if !compact && measured.len() >= 2 {
+                // 可见列 → 8 列规范序：隐藏列沿用当前宽度，下次显示时不跳变。
+                let mut canonical = vec![0.0f32; 8];
+                let mut cursor = 0usize;
+                canonical[0] = measured[cursor];
+                cursor += 1;
+                for index in 1..=6 {
+                    canonical[index] = if app.column_visible(index) {
+                        let value = measured[cursor];
+                        cursor += 1;
+                        value
+                    } else {
+                        widths[index]
+                    };
+                }
+                canonical[7] = measured[cursor];
                 let changed = app.column_widths.as_ref().is_none_or(|old| {
-                    old.len() != widths.len()
+                    old.len() != canonical.len()
                         || old
                             .iter()
-                            .zip(widths.iter())
+                            .zip(canonical.iter())
                             .any(|(a, b)| (a - b).abs() >= 0.5)
                 });
                 if changed {
-                    app.column_widths = Some(widths);
+                    app.column_widths = Some(canonical);
                     app.touch_settings();
                 }
             }

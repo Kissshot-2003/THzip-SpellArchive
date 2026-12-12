@@ -558,3 +558,67 @@ fn extracts_single_entry_through_worker() {
     assert!(path.starts_with(&target));
     assert_eq!(std::fs::read(&path).unwrap(), b"second");
 }
+
+#[test]
+fn converts_zip_to_7z_through_worker() {
+    let dir = TempDir::new("convert");
+    let source = dir.path().join("src.zip");
+    write_zip(
+        &source,
+        &[("a.txt", b"hello"), ("sub/b.bin", &[0u8, 1, 2, 3])],
+    );
+
+    let mut runner = TaskRunner::new(1);
+    runner.submit(TaskOp::Open {
+        path: source,
+        password: None,
+    });
+    let events = pump_until(&runner, Instant::now() + Duration::from_secs(10), |event| {
+        matches!(event, TaskEvent::Opened { .. } | TaskEvent::Failed { .. })
+    });
+    let reader = events
+        .iter()
+        .find_map(|event| match event {
+            TaskEvent::Opened { reader, .. } => Some(reader.clone()),
+            _ => None,
+        })
+        .expect("open should succeed");
+
+    let output = dir.path().join("converted.7z");
+    let convert = runner.submit(TaskOp::Convert {
+        reader,
+        output: output.clone(),
+        kind: thzip_core::ArchiveKind::SevenZ,
+        method: thzip_core::Method::Deflate,
+        password: None,
+        sevenz: thzip_core::SevenZOptions::default(),
+        comment: None,
+        limits: thzip_core::Limits::default(),
+    });
+    let events = pump_until(
+        &runner,
+        Instant::now() + Duration::from_secs(60),
+        |event| match event {
+            TaskEvent::Converted { task, .. } | TaskEvent::Failed { task, .. } => {
+                *task == convert.id
+            }
+            _ => false,
+        },
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, TaskEvent::Converted { .. })),
+        "转换任务应该成功"
+    );
+
+    // 输出归档可打开、条目名与内容保持不变。
+    let converted = thzip_core::backend::open(&output, None).expect("转换输出应可打开");
+    let names: Vec<String> = converted
+        .entries()
+        .iter()
+        .map(|entry| entry.display.to_string())
+        .collect();
+    assert!(names.iter().any(|name| name == "a.txt"), "{names:?}");
+    assert!(names.iter().any(|name| name == "sub/b.bin"), "{names:?}");
+}

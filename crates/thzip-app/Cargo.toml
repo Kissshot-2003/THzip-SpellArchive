@@ -60,8 +60,15 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     # 目标卷文件系统判断（FAT32 单文件上限）
     "Win32_Storage_FileSystem",
+    # ITaskbarList3 任务栏进度（CoCreateInstance / CoInitializeEx）
+    "Win32_System_Com",
+    # 剪贴板 CF_HDROP（OpenClipboard / GlobalAlloc 等）
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
 ] }
 winreg.workspace = true
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", default-features = false }

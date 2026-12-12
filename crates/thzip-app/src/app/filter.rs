@@ -27,18 +27,25 @@ impl ThzipApp {
             sort_key: self.sort_key,
             sort_asc: self.sort_asc,
             only_anomalies: self.only_anomalies,
+            flat_view: self.flat_view,
         }
     }
 
     fn compute_rows(&self) -> Vec<usize> {
         let needle = self.search.trim().to_lowercase();
         // 搜索时在当前文件夹内递归匹配；不搜索时只列当前文件夹的直接子项。
+        // 扁平视图忽略目录层级，整包一次列出。
         let recursive = !needle.is_empty();
+        let dir = if self.flat_view {
+            ""
+        } else {
+            self.archive_dir.as_str()
+        };
         let mut rows: Vec<usize> = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| folder_matches(&entry.display, &self.archive_dir, recursive))
+            .filter(|(_, entry)| folder_matches(&entry.display, dir, recursive))
             .filter(|(_, entry)| search_matches(&needle, &entry.display))
             // "只看异常项"要跟搜索结果叠加：先按名字筛，再按结果筛。
             .filter(|(_, entry)| !self.only_anomalies || self.outcomes.is_anomaly(entry.id))

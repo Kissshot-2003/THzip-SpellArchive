@@ -7,3 +7,12 @@ slow-timeout = { period = "120s", terminate-after = 2 }
 [[profile.default.overrides]]
 filter = "test(long_path)"
 slow-timeout = { period = "300s" }
+
+# shell_menu 的测试读写 HKCU 的同一批键。cargo test 同进程内有互斥锁串行，
+# nextest 每个测试独立进程，锁不跨进程，必须靠 test-group 串行。
+[test-groups.registry]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = "test(shell_menu)"
+test-group = "registry"

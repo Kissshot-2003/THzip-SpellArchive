@@ -144,7 +144,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54dae3d1d7b8956f3506c4e999a74e77f932a59153ccf38ab8cf96db74bb9dc0"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -4509,7 +4508,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.59.0",
@@ -4583,7 +4582,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tray-icon",
  "wgpu",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winreg",
  "winresource",
 ]
@@ -4619,7 +4618,7 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "unrar-rs",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
  "zip",
  "zstd",
@@ -5788,6 +5787,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
+]
+
+[[package]]
 name = "windows-targets"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6308,7 +6316,7 @@ dependencies = [
  "ppmd-rust",
  "sha1",
  "typed-path",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
  "zopfli",
  "zstd",

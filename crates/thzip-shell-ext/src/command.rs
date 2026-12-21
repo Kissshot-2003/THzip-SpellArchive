@@ -139,7 +139,9 @@ fn main_exe() -> PathBuf {
     if let Ok(path) = std::env::var("THZIP_EXE")
         && !path.is_empty()
     {
-        return PathBuf::from(path);
+        let path = PathBuf::from(path);
+        // explorer.exe 的工作目录不是应用目录：相对路径必须先绝对化再 spawn。
+        return std::path::absolute(&path).unwrap_or(path);
     }
     if let Some(dll) = dll_path()
         && let Some(dir) = dll.parent()
@@ -299,7 +301,8 @@ impl IEnumExplorerCommand_Impl for SubCommands_Impl {
         puicommand: *mut Option<IExplorerCommand>,
         pceltfetched: *mut u32,
     ) -> HRESULT {
-        if puicommand.is_null() {
+        // COM 规范：celt > 1 时必须提供 pceltfetched。
+        if puicommand.is_null() || (pceltfetched.is_null() && celt > 1) {
             return windows::Win32::Foundation::E_POINTER;
         }
         let mut index = self.index.lock().expect("sub command index poisoned");

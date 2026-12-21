@@ -10,7 +10,9 @@
 mod command;
 mod factory;
 
-use windows::Win32::Foundation::{CLASS_E_CLASSNOTAVAILABLE, E_NOINTERFACE, S_FALSE, S_OK};
+use windows::Win32::Foundation::{
+    CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_NOINTERFACE, E_POINTER, S_FALSE, S_OK,
+};
 use windows::Win32::System::Com::IClassFactory;
 use windows::core::{GUID, HRESULT, Interface};
 
@@ -28,7 +30,7 @@ pub unsafe extern "system" fn DllGetClassObject(
 ) -> HRESULT {
     let result = std::panic::catch_unwind(|| unsafe {
         if rclsid.is_null() || riid.is_null() || ppv.is_null() {
-            return E_NOINTERFACE;
+            return E_POINTER;
         }
         *ppv = core::ptr::null_mut();
         if *rclsid != CLSID_THZIP_COMMAND {
@@ -41,10 +43,11 @@ pub unsafe extern "system" fn DllGetClassObject(
         *ppv = factory.into_raw();
         S_OK
     });
-    result.unwrap_or(E_NOINTERFACE)
+    result.unwrap_or(E_FAIL)
 }
 
-/// COM 服务器导出：M1 常驻内存，不允许卸载。
+/// COM 服务器导出：当前没有对象计数，DLL 常驻到 explorer 退出。
+/// TODO(M3)：加全局对象计数，最后一个对象释放后允许卸载。
 #[unsafe(no_mangle)]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
@@ -81,8 +84,10 @@ mod tests {
         let enumerator: IEnumExplorerCommand =
             unsafe { command.EnumSubCommands() }.expect("sub commands");
         let mut items: [Option<IExplorerCommand>; 4] = Default::default();
-        let hr = unsafe { enumerator.Next(&mut items, None) };
+        let mut fetched = 0u32;
+        let hr = unsafe { enumerator.Next(&mut items, Some(&mut fetched as *mut u32)) };
         assert_eq!(hr, S_OK);
+        assert_eq!(fetched, 4);
         for item in items.into_iter().flatten() {
             assert!(!title_of(&item).is_empty());
         }

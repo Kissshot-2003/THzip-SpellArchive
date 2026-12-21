@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/thzip-core", "crates/thzip-app", "crates/thzip-cli"]
+members = ["crates/thzip-core", "crates/thzip-app", "crates/thzip-cli", "crates/thzip-shell-ext"]
 default-members = ["crates/thzip-app"]
 exclude = ["fuzz"]
 

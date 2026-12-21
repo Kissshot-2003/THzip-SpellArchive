@@ -23,6 +23,7 @@ const CRC_W: f32 = 82.0;
 enum MenuAction {
     Preview,
     Extract,
+    ExtractHere,
     OpenNested,
     OpenWith,
     Rename,
@@ -62,6 +63,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let regex_rename_text = app.tr.t(TextKey::RegexRenameSelected);
     let preview_label = app.tr.t(TextKey::Preview);
     let extract_label = app.tr.t(TextKey::Extract);
+    let extract_here_label = app.tr.t(TextKey::ShellExtractHere);
     let open_nested_label = app.tr.t(TextKey::OpenNested);
     let open_with_label = app.tr.t(TextKey::OpenWithDefault);
     let copy_name_label = app.tr.t(TextKey::CopyName);
@@ -500,6 +502,8 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             );
             // 用户拖动列宽后回写设置；表头与行共用 widths，这里读到的就是最终值。
             let mut measured: Vec<f32> = Vec::new();
+            // 框选：记录每行的屏幕矩形，帧末按拖拽矩形统一选中。
+            let mut row_rects: Vec<(usize, egui::Rect)> = Vec::new();
             table.body(|body| {
                 measured = body.widths().to_vec();
                     body.rows(ROW_H, rows.len(), |mut row| {
@@ -615,6 +619,7 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         // 整行响应：单击选择、双击预览、右键菜单。
                         // 修饰键在点击发生的同一帧读取，和资源管理器的语义一致。
                         let response = row.response();
+                        row_rects.push((index, response.rect));
                         if response.clicked() {
                             let click = if modifiers.shift {
                                 RowClick::Range
@@ -655,6 +660,11 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                             }
                             if ui.button(&extract_label).clicked() {
                                 menu_action = Some(MenuAction::Extract);
+                                ui.close();
+                            }
+                            // 一键解压到归档所在目录，跳过选择文件夹对话框。
+                            if ui.button(&extract_here_label).clicked() {
+                                menu_action = Some(MenuAction::ExtractHere);
                                 ui.close();
                             }
                             if single && !entry.kind.is_dir() {
@@ -738,6 +748,63 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     });
                 });
 
+            // ---- 橡皮筋框选 ----
+            // 在表格区域内按住左键拖出矩形，松开后选中所有与矩形相交的行。
+            // egui 在拖拽时不会发出行的 clicked()，所以不会和单击选择冲突。
+            let pointer = ui.input(|input| {
+                (
+                    input.pointer.press_origin(),
+                    input.pointer.latest_pos(),
+                    input.pointer.primary_down(),
+                    input.pointer.primary_clicked(),
+                )
+            });
+            if let (Some(origin), Some(current)) = (pointer.0, pointer.1) {
+                // 只在表格行覆盖的区域内起框，避免框住工具栏/表头。
+                let rows_area = row_rects
+                    .first()
+                    .map(|(_, r)| *r)
+                    .unwrap_or(egui::Rect::NOTHING)
+                    .union(
+                        *row_rects
+                            .last()
+                            .map(|(_, r)| r)
+                            .unwrap_or(&egui::Rect::NOTHING),
+                    );
+                let drag = egui::Rect::from_two_pos(origin, current);
+                let dragging = drag.width().abs() > 4.0 || drag.height().abs() > 4.0;
+                if dragging && rows_area.contains(origin) {
+                    // 画半透明选框。
+                    let painter = ui.painter();
+                    painter.rect_filled(
+                        drag,
+                        egui::CornerRadius::same(1),
+                        palette.accent.gamma_multiply(0.25),
+                    );
+                    painter.rect_stroke(
+                        drag,
+                        egui::CornerRadius::same(1),
+                        egui::Stroke::new(1.5, palette.accent),
+                        egui::StrokeKind::Outside,
+                    );
+                    // 实时选中：相交即选中（Ctrl 按下时改为追加，不清除已有选择）。
+                    let append = ui.input(|input| input.modifiers.command || input.modifiers.ctrl);
+                    if !append {
+                        app.selected.clear();
+                    }
+                    for (index, rect) in &row_rects {
+                        if rect.intersects(drag) {
+                            app.selected.insert(*index);
+                        }
+                    }
+                    if let Some(&first) = row_rects.first().map(|(i, _)| i) {
+                        app.last_selected = Some(first);
+                    }
+                    // 框选进行中，抑制本帧的单击选择。
+                    row_click = None;
+                }
+            }
+
             if let Some((click, index)) = row_click {
                 select_row(&mut app.selected, &mut app.last_selected, &rows, index, click);
             }
@@ -756,6 +823,15 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     }
                 }
                 Some(MenuAction::Extract) => app.begin_extract_dialog(),
+                Some(MenuAction::ExtractHere) => {
+                    // 归档所在文件夹就是"当前目录"；用 startup 的同一套目标计算逻辑。
+                    let target = app
+                        .archive_path
+                        .as_ref()
+                        .map(|p| crate::startup::extract_target(p, false))
+                        .unwrap_or_else(|| app.dir.clone());
+                    app.begin_extract_to(target);
+                }
                 Some(MenuAction::OpenNested) => {
                     if let Some(index) = app.selected.iter().next().copied() {
                         app.open_entry(index, EntryOpenIntent::OpenArchive);

@@ -9,9 +9,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     if !app.preview_pane {
         return;
     }
-    let selected: Vec<usize> = app.selected.iter().copied().collect();
-    let single = match selected[..] {
-        [index] => Some(index),
+    let mut selected = app.selected.iter();
+    let single = match (selected.next(), selected.next()) {
+        (Some(&index), None) => Some(index),
         _ => None,
     };
     match single {

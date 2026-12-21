@@ -112,6 +112,8 @@ pub struct ThzipApp {
     pending_entry: Option<PendingEntry>,
     /// 最近一次「打开归档」任务及其路径：失败时用它定位密码框，而不是当前标签页。
     pending_open: Option<(TaskId, PathBuf)>,
+    /// 启动恢复的待打开队列：尾部先打开，活动页最后打开。
+    restore_queue: Vec<PathBuf>,
     /// 本次运行创建的嵌套提取临时目录；退出时清理，异常退出由启动清扫兜底。
     nested_temps: Vec<PathBuf>,
     /// 「复制为文件」任务：完成后把临时目录里的文件放进剪贴板。
@@ -246,6 +248,7 @@ impl ThzipApp {
             pending_rewrite: None,
             pending_entry: None,
             pending_open: None,
+            restore_queue: Vec::new(),
             nested_temps: Vec::new(),
             pending_clipboard: None,
             runner: TaskRunner::new(2),
@@ -294,12 +297,15 @@ impl ThzipApp {
         // 没有命令行/右键动词指定内容时，恢复上次的标签页（最近激活的最后打开，
         // 保证恢复后回到原来的活动页）。
         if !had_startup && app.restore_session {
-            for path in prefs.session_tabs.iter().rev() {
-                let path = PathBuf::from(path);
-                if path.is_file() {
-                    app.open_path(path, None);
-                }
-            }
+            // 串行恢复：pending_open 只有一个槽，同时提交会互相覆盖。
+            // 队列尾部先打开（倒序），活动页（首个）最后打开。
+            app.restore_queue = prefs
+                .session_tabs
+                .iter()
+                .map(PathBuf::from)
+                .filter(|path| path.is_file())
+                .collect();
+            app.open_next_restore();
         }
         app
     }
@@ -1166,6 +1172,16 @@ impl ThzipApp {
         self.push_task(handle, task_name);
     }
 
+    /// 启动恢复：上一个打开任务结束后再打开下一个（pending_open 是单槽）。
+    fn open_next_restore(&mut self) {
+        if self.pending_open.is_some() {
+            return;
+        }
+        if let Some(path) = self.restore_queue.pop() {
+            self.open_path(path, None);
+        }
+    }
+
     /// 单条目提取用的临时目录。前缀固定，启动清扫只删自己的目录。
     fn nested_temp_dir() -> Option<PathBuf> {
         let stamp = SystemTime::now()
@@ -1261,7 +1277,7 @@ impl ThzipApp {
         self.status = self.tr.t(TextKey::Prechecking);
     }
 
-    /// 删除归档内选中的条目：确认后关闭当前 reader，后台重写并重新打开。    /// 把选中条目解到临时目录并放进剪贴板（CF_HDROP），之后可直接粘贴。
+    /// 把选中条目解到临时目录并放进剪贴板（CF_HDROP），之后可直接粘贴。
     pub fn copy_selected_to_clipboard(&mut self) {
         crate::logging::info_fields(
             "clipboard",
@@ -1322,6 +1338,7 @@ impl ThzipApp {
         self.status = self.tr.t(TextKey::CopyingToClipboard);
     }
 
+    /// 删除归档内选中的条目：确认后关闭当前 reader，后台重写并重新打开。
     pub fn delete_selected_entries(&mut self) {
         let Some(path) = self.archive_path.clone() else {
             self.status = self.tr.t(TextKey::EmptyArchive).to_owned();
@@ -1827,6 +1844,10 @@ impl ThzipApp {
                 if let Some(pending) = self.pending_entry.take_if(|pending| pending.task == task) {
                     self.discard_nested_temp(&pending.temp);
                 }
+                // 复制为文件失败：同样回收临时目录，别让它留在 nested_temps 里。
+                if let Some((_, temp)) = self.pending_clipboard.take_if(|(id, _)| *id == task) {
+                    self.discard_nested_temp(&temp);
+                }
                 let task_text = task.to_string();
                 let error_text = error.to_string();
                 crate::logging::error_fields(
@@ -2068,6 +2089,7 @@ impl ThzipApp {
     }
 
     pub fn tick(&mut self) {
+        self.open_next_restore();
         while let Some(event) = self.runner.try_recv() {
             self.apply_event(event);
         }

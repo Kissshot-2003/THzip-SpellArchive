@@ -4,6 +4,7 @@
 //! 但覆盖了绝大多数使用场景。路径必须真实存在于磁盘上，因此调用方先把
 //! 选中条目解到临时目录，再调用本模块。
 
+use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, POINT};
@@ -26,7 +27,8 @@ pub fn set_files(paths: &[PathBuf]) -> bool {
     // DROPFILES 头 + 每条路径 UTF-16 + 双 NUL 结尾。
     let mut wide: Vec<u16> = Vec::new();
     for path in paths {
-        wide.extend(path.to_string_lossy().encode_utf16());
+        // 不能用 to_string_lossy：非法 UTF-16 的文件名会被替换字符改写。
+        wide.extend(path.as_os_str().encode_wide());
         wide.push(0);
     }
     wide.push(0);

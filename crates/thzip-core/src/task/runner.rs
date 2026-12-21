@@ -909,11 +909,14 @@ fn run_task(
                     return Ok(());
                 }
             };
+            // 进度分两段：解压（0..total）与重新打包（total..2*total）。
+            // 两段共用一个任务进度条，合成总进度才不会先到 100% 再跳回 0。
+            let progress_base = plan.total_bytes;
             send(
                 tx,
                 TaskEvent::Started {
                     task,
-                    total_bytes: plan.total_bytes,
+                    total_bytes: progress_base.saturating_mul(2),
                     total_entries: plan.items.len() as u32,
                 },
             );
@@ -999,7 +1002,7 @@ fn run_task(
                     let _ = progress_tx.send(TaskEvent::Progress {
                         task,
                         processed_compressed: 0,
-                        written: done,
+                        written: progress_base.saturating_add(done),
                         entry: None,
                     });
                 }

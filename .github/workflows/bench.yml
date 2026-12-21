@@ -1,7 +1,15 @@
 name: Benchmarks
 
+# 与 main 对比跑一遍基准，超过阈值的变慢会让 job 失败。
+# 在 PR 上手动触发（或本地跑 scripts/bench-compare.ps1）即可，
+# 不进 PR 门禁：共享 runner 的噪声不适合当硬门禁。
+
 on:
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: "对比基线 ref"
+        default: "main"
 
 permissions:
   contents: read
@@ -11,15 +19,21 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 需要基线 ref 的历史
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Run criterion benchmarks
-        run: cargo bench -p thzip-core -- --quick
+      - uses: taiki-e/install-action@critcmp
+
+      - name: Compare benchmarks against baseline
+        shell: pwsh
+        run: ./scripts/bench-compare.ps1 -Baseline "${{ inputs.baseline }}" -Threshold 20
 
       - name: Upload criterion output
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: criterion

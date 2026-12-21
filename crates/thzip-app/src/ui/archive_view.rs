@@ -37,6 +37,15 @@ enum MenuAction {
     CopyFiles,
 }
 
+/// 与拖拽矩形相交的行索引，保持表格顺序。
+fn rows_in_drag(row_rects: &[(usize, egui::Rect)], drag: egui::Rect) -> Vec<usize> {
+    row_rects
+        .iter()
+        .filter(|(_, rect)| rect.intersects(drag))
+        .map(|(index, _)| *index)
+        .collect()
+}
+
 pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
     let palette = app.themes.palette();
     let title = if app.archive_name.is_empty() {
@@ -818,11 +827,9 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                         app.selected.clear();
                     }
                     let mut last_hit = None;
-                    for (index, rect) in &row_rects {
-                        if rect.intersects(drag) {
-                            app.selected.insert(*index);
-                            last_hit = Some(*index);
-                        }
+                    for index in rows_in_drag(&row_rects, drag) {
+                        app.selected.insert(index);
+                        last_hit = Some(index);
                     }
                     // 锚点取最后相交的行，后续 Shift 范围选择从框选末端扩展；
                     // Ctrl 追加时保留原锚点。
@@ -979,5 +986,32 @@ fn sort_header(
     }
     if app.sort_key == key {
         response.on_hover_text(hint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows_in_drag;
+    use eframe::egui;
+
+    fn row(index: usize, y: f32) -> (usize, egui::Rect) {
+        (
+            index,
+            egui::Rect::from_min_max(egui::pos2(0.0, y), egui::pos2(100.0, y + 20.0)),
+        )
+    }
+
+    #[test]
+    fn rubber_band_selects_only_intersecting_rows() {
+        let rows = [row(10, 0.0), row(20, 20.0), row(30, 40.0)];
+        // 覆盖三行的边缘：相交即选中。
+        let drag = egui::Rect::from_min_max(egui::pos2(10.0, 15.0), egui::pos2(50.0, 45.0));
+        assert_eq!(rows_in_drag(&rows, drag), vec![10, 20, 30]);
+        // 只覆盖第二行。
+        let drag = egui::Rect::from_min_max(egui::pos2(10.0, 25.0), egui::pos2(50.0, 35.0));
+        assert_eq!(rows_in_drag(&rows, drag), vec![20]);
+        // 完全在表格外。
+        let drag = egui::Rect::from_min_max(egui::pos2(200.0, 200.0), egui::pos2(300.0, 300.0));
+        assert!(rows_in_drag(&rows, drag).is_empty());
     }
 }

@@ -201,11 +201,20 @@ pub fn preview_body(
         // 512 KiB 全量转储会把 UI 拖死；16 KiB 足够看清文件头。
         const HEX_LIMIT: usize = 16 * 1024;
         let data = &preview.data[..preview.data.len().min(HEX_LIMIT)];
-        let dump = hex_dump(data);
+        // 每帧重新格式化 16 KiB 纯属浪费：按条目 id + 长度缓存，换条目才失效。
+        let cache_id = ui.scope_id().with(("hex_dump", preview.id, data.len()));
+        let dump = ui.data_mut(|cache| {
+            cache
+                .get_temp_mut_or_insert_with(cache_id, || std::sync::Arc::new(hex_dump(data)))
+                .clone()
+        });
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(dump).monospace()).selectable(true));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(dump.as_str()).monospace())
+                        .selectable(true),
+                );
             });
     }
     if preview.truncated {
@@ -1222,7 +1231,8 @@ fn pack_cli_command(state: &PackState) -> Option<String> {
     }
     if state.encrypt {
         parts.push("--password".to_owned());
-        parts.push("<密码>".to_owned());
+        // PowerShell 把未加引号的 < > 当重定向，占位符必须带引号才能直接粘贴。
+        parts.push("\"<密码>\"".to_owned());
     }
     Some(parts.join(" "))
 }
@@ -1250,7 +1260,8 @@ fn extract_cli_command(
     }
     if needs_password {
         parts.push("--password".to_owned());
-        parts.push("<密码>".to_owned());
+        // PowerShell 把未加引号的 < > 当重定向，占位符必须带引号才能直接粘贴。
+        parts.push("\"<密码>\"".to_owned());
     }
     Some(parts.join(" "))
 }
@@ -1348,7 +1359,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             command,
-            "thzip extract C:/a.zip \"C:/out dir\" --rename --password <密码>"
+            "thzip extract C:/a.zip \"C:/out dir\" --rename --password \"<密码>\""
         );
         // 跳过是默认策略，不写标志。
         let command = extract_cli_command(

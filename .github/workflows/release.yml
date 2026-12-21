@@ -7,6 +7,9 @@ on:
 
 permissions:
   contents: write
+  # actions/attest-build-provenance：签发构建来源证明。
+  id-token: write
+  attestations: write
 
 jobs:
   verify:
@@ -73,10 +76,29 @@ jobs:
             Remove-Item -Force -ErrorAction SilentlyContinue $pfx
           }
 
+      # 发布产物校验和：winget / Scoop 清单与用户手工校验都用它。
+      - name: Write release checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -match '(setup\.exe|THzip-SpellArchive\.zip)$' }
+          $lines = $files | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          $lines | Set-Content -Encoding ascii dist/SHA256SUMS-release.txt
+          Get-Content dist/SHA256SUMS-release.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/THzip-SpellArchive.zip
+            dist/THzip-SpellArchive-*-setup.exe
+
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/THzip-SpellArchive-*-setup.exe
             dist/THzip-SpellArchive.zip
+            dist/SHA256SUMS-release.txt
           generate_release_notes: true

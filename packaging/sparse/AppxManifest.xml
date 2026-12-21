@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  THzip 右键菜单的稀疏包（sparse package）清单骨架。
+
+  占位符必须与发布物一致：
+  - Identity/Publisher：必须与签名证书主题完全一致（证书接入前无法注册）。
+  - Identity/Version：每次提交清单都要递增版本号。
+  - com:Class Id：与 crates/thzip-shell-ext/src/command.rs 的
+    CLSID_THZIP_COMMAND 一致。
+  - com:Class Path：thzip-shell-ext.dll 相对包根的路径。
+  - Assets/*.png：至少 44x44 与 150x150 的透明底图标。
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  IgnorableNamespaces="uap uap10 desktop4 com">
+
+  <Identity
+    Name="THzip.ShellMenu"
+    Publisher="CN=THzip-Dev"
+    Version="0.1.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>THzip-SpellArchive</DisplayName>
+    <PublisherDisplayName>Kissshot-2003</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-CN" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="THzipShell"
+      Executable="thzip-spellarchive.exe"
+      uap10:TrustLevel="mediumIL"
+      uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        DisplayName="THzip-SpellArchive"
+        Description="东方 Project 同人主题的归档管理器"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- COM 服务器：资源管理器按 CLSID 加载 thzip-shell-ext.dll。 -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="THzip Shell Extension">
+              <com:Class
+                Id="{7B3F4A2C-9D8E-4F1A-B6C5-0E2D8A9F4C71}"
+                Path="thzip-shell-ext.dll"
+                ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <!-- 现代右键菜单：把命令挂到所有文件类型上。 -->
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop4:ItemType Type="*">
+              <desktop4:Verb Id="THzipOpen" Clsid="{7B3F4A2C-9D8E-4F1A-B6C5-0E2D8A9F4C71}" />
+            </desktop4:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

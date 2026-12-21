@@ -1,0 +1,14 @@
+[package]
+name = "thzip-shell-ext"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# 只产出 COM 服务器 DLL，不产出任何可执行文件。
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_LibraryLoader"] }
+windows-core = "0.101"

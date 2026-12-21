@@ -751,15 +751,18 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
             // ---- 橡皮筋框选 ----
             // 在表格区域内按住左键拖出矩形，松开后选中所有与矩形相交的行。
             // egui 在拖拽时不会发出行的 clicked()，所以不会和单击选择冲突。
-            let pointer = ui.input(|input| {
+            let (origin, current, primary_down) = ui.input(|input| {
                 (
                     input.pointer.press_origin(),
                     input.pointer.latest_pos(),
                     input.pointer.primary_down(),
-                    input.pointer.primary_clicked(),
                 )
             });
-            if let (Some(origin), Some(current)) = (pointer.0, pointer.1) {
+            // 显式要求左键仍按下：press_origin 只在释放时才清空，
+            // 加上 primary_down 让“拖拽中”的语义不依赖 egui 的内部生命周期。
+            if primary_down
+                && let (Some(origin), Some(current)) = (origin, current)
+            {
                 // 只在表格行覆盖的区域内起框，避免框住工具栏/表头。
                 let rows_area = row_rects
                     .first()
@@ -792,13 +795,19 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     if !append {
                         app.selected.clear();
                     }
+                    let mut last_hit = None;
                     for (index, rect) in &row_rects {
                         if rect.intersects(drag) {
                             app.selected.insert(*index);
+                            last_hit = Some(*index);
                         }
                     }
-                    if let Some(&first) = row_rects.first().map(|(i, _)| i) {
-                        app.last_selected = Some(first);
+                    // 锚点取最后相交的行，后续 Shift 范围选择从框选末端扩展；
+                    // Ctrl 追加时保留原锚点。
+                    if (!append || app.last_selected.is_none())
+                        && let Some(index) = last_hit
+                    {
+                        app.last_selected = Some(index);
                     }
                     // 框选进行中，抑制本帧的单击选择。
                     row_click = None;
@@ -825,10 +834,13 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                 Some(MenuAction::Extract) => app.begin_extract_dialog(),
                 Some(MenuAction::ExtractHere) => {
                     // 归档所在文件夹就是"当前目录"；用 startup 的同一套目标计算逻辑。
+                    // 嵌套归档的 archive_path 在临时目录里，解到那里既找不到也会被清扫，
+                    // 因此回退到文件浏览器当前目录。
                     let target = app
                         .archive_path
-                        .as_ref()
-                        .map(|p| crate::startup::extract_target(p, false))
+                        .as_deref()
+                        .filter(|path| !crate::app::is_nested_temp(path))
+                        .map(|path| crate::startup::extract_target(path, false))
                         .unwrap_or_else(|| app.dir.clone());
                     app.begin_extract_to(target);
                 }

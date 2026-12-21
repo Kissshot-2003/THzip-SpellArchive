@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use eframe::egui;
 
 use crate::app::ThzipApp;
@@ -110,6 +112,61 @@ pub fn show(app: &mut ThzipApp, root: &mut egui::Ui) {
                     }
                 });
             ui.add_space(10.0);
+
+            // 书签与历史：★ 收藏当前目录；书签左键跳转、右键删除；历史下拉。
+            let add_bookmark = app.tr.t(TextKey::AddBookmark);
+            let remove_bookmark = app.tr.t(TextKey::RemoveBookmark);
+            let history_label = app.tr.t(TextKey::History);
+            let starred = app.bookmarks.iter().any(|item| item == &dir_label);
+            let mut bookmark_pick: Option<PathBuf> = None;
+            let mut remove_index: Option<usize> = None;
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .small_button(if starred { "★" } else { "☆" })
+                    .on_hover_text(add_bookmark)
+                    .clicked()
+                {
+                    app.toggle_bookmark_current();
+                }
+                for (index, bookmark) in app.bookmarks.iter().enumerate() {
+                    let name = std::path::Path::new(bookmark)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| bookmark.clone());
+                    let response = ui.small_button(name).on_hover_text(bookmark.clone());
+                    if response.clicked() {
+                        bookmark_pick = Some(PathBuf::from(bookmark));
+                    }
+                    response.context_menu(|ui| {
+                        if ui.button(&remove_bookmark).clicked() {
+                            remove_index = Some(index);
+                            ui.close();
+                        }
+                    });
+                }
+                if !app.history.is_empty() {
+                    ui.menu_button(&history_label, |ui| {
+                        ui.set_min_width(320.0);
+                        for item in &app.history {
+                            if ui.button(item).clicked() {
+                                bookmark_pick = Some(PathBuf::from(item));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(index) = remove_index {
+                app.remove_bookmark(index);
+            }
+            if let Some(path) = bookmark_pick {
+                if path.is_dir() {
+                    app.navigate(path);
+                } else {
+                    let text = path.display().to_string();
+                    app.status = app.tr.tf(TextKey::DirectoryNotFound, &[("path", &text)]);
+                }
+            }
 
             // 目录名过滤：与归档表共用同一套子串 / 通配 / 正则语法。
             ui.horizontal(|ui| {

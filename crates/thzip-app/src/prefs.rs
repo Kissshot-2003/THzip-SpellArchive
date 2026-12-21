@@ -7,7 +7,7 @@ use thzip_core::safety::write_atomic;
 use crate::limit_fields::{LimitField, normalize};
 
 /// 当前配置 schema。新增字段时递增，并在 `load` 里补迁移。
-pub const CURRENT_SCHEMA: u32 = 7;
+pub const CURRENT_SCHEMA: u32 = 10;
 
 /// 打包任务模板：只保存格式与压缩参数，绝不保存密码。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,12 +138,29 @@ pub struct Prefs {
     pub limits: LimitPrefs,
     pub reduce_motion: bool,
     pub high_contrast: bool,
+    /// 外观：None = 跟随系统，Some(false) = 深色，Some(true) = 浅色。
+    pub light_mode: Option<bool>,
     /// 列表只看异常条目（失败/跳过/CRC 不符）。
     pub only_anomalies: bool,
     /// 用 DPAPI 加密保存最近一次输入的密码；默认关闭。
     pub remember_password: bool,
     /// 最近打开的归档路径，最新的在前；只用于菜单，不做自动打开。
     pub recent_archives: Vec<String>,
+    /// 归档表处于扁平视图：所有条目一次列出，不按目录逐层。
+    pub flat_view: bool,
+    /// 归档表各列可见性（名称/大小/压缩后/比率/方法/时间/CRC/标记）。
+    /// 名称与标记列固定可见；空或长度不足时全部可见。
+    pub column_visibility: Vec<bool>,
+    /// 启动时恢复上次打开的标签页。
+    pub restore_session: bool,
+    /// 上次退出时打开的归档路径（活动标签页在前）。
+    pub session_tabs: Vec<String>,
+    /// 文件浏览器的书签目录。
+    pub bookmarks: Vec<String>,
+    /// 最近访问过的目录，最新的在前；只用于导航。
+    pub history: Vec<String>,
+    /// 归档表右侧常驻预览窗格。
+    pub preview_pane: bool,
 }
 
 impl Default for Prefs {
@@ -166,9 +183,17 @@ impl Default for Prefs {
             limits: LimitPrefs::default(),
             reduce_motion: false,
             high_contrast: false,
+            light_mode: None,
             only_anomalies: false,
             remember_password: false,
             recent_archives: Vec::new(),
+            flat_view: false,
+            column_visibility: Vec::new(),
+            restore_session: true,
+            session_tabs: Vec::new(),
+            bookmarks: Vec::new(),
+            history: Vec::new(),
+            preview_pane: false,
         }
     }
 }
@@ -371,6 +396,15 @@ mod tests {
         assert!(!prefs.only_anomalies);
         assert!(!prefs.remember_password);
         assert!(prefs.recent_archives.is_empty());
+        // schema 8 新增字段：旧配置读入后取默认值。
+        assert!(!prefs.flat_view);
+        assert!(prefs.column_visibility.is_empty());
+        assert!(prefs.restore_session);
+        assert!(prefs.session_tabs.is_empty());
+        assert!(prefs.bookmarks.is_empty());
+        assert!(prefs.history.is_empty());
+        assert_eq!(prefs.light_mode, None);
+        assert!(!prefs.preview_pane);
         assert_eq!(prefs.schema, super::CURRENT_SCHEMA);
     }
 

@@ -46,6 +46,11 @@ impl Tray {
         })
     }
 
+    /// 更新托盘提示文本（任务忙碌时显示任务数）。
+    pub fn set_tooltip(&self, text: &str) {
+        let _ = self._icon.set_tooltip(Some(text));
+    }
+
     pub fn poll(&self) -> Vec<TrayAction> {
         let mut actions = Vec::new();
         while let Ok(event) = MenuEvent::receiver().try_recv() {

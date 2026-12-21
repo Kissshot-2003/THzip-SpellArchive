@@ -185,6 +185,37 @@ impl Palette {
             progress_bg: Color32::from_rgb(0x00, 0x00, 0x00),
         }
     }
+
+    /// 浅色模式：暖纸色底 + 深色正文。强调色沿用主题，`accent_soft`
+    /// 由强调色与白色混合得到（深色主题里的 accent_soft 在浅底上太暗）。
+    /// 语义色改用深色调，保证在白底上的对比度。
+    pub fn light(&self) -> Self {
+        Self {
+            bg_window: Color32::from_rgb(0xF5, 0xF3, 0xEC),
+            bg_panel: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            bg_hover: Color32::from_rgb(0xE7, 0xE3, 0xD8),
+            border: Color32::from_rgb(0xC6, 0xC1, 0xB2),
+            text_normal: Color32::from_rgb(0x22, 0x22, 0x2C),
+            text_sub: Color32::from_rgb(0x5C, 0x5C, 0x6E),
+            accent: self.accent,
+            accent_soft: mix(self.accent, Color32::WHITE, 0.82),
+            success: Color32::from_rgb(0x1B, 0x7F, 0x4B),
+            warning: Color32::from_rgb(0x9A, 0x64, 0x00),
+            error: Color32::from_rgb(0xC0, 0x2A, 0x38),
+            progress_bg: Color32::from_rgb(0xEC, 0xE9, 0xE0),
+        }
+    }
+}
+
+/// 线性插值两个颜色；`t` 是第二个颜色的权重。
+fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgb(
+        lerp(from.r(), to.r()),
+        lerp(from.g(), to.g()),
+        lerp(from.b(), to.b()),
+    )
 }
 
 fn rgb(value: u32) -> Color32 {
@@ -254,10 +285,11 @@ impl Theme {
 pub struct ThemeStore {
     themes: Vec<Theme>,
     current: usize,
-    /// 高对比度与减少动效是"显示层"开关：不写进主题本身，
+    /// 显示层开关：高对比度、减少动效与浅色模式不写进主题本身，
     /// 换主题时也不会被主题的配色覆盖。
     high_contrast: bool,
     reduce_motion: bool,
+    light: bool,
 }
 
 impl ThemeStore {
@@ -274,6 +306,7 @@ impl ThemeStore {
             current: 0,
             high_contrast: false,
             reduce_motion: false,
+            light: false,
         }
     }
 
@@ -285,14 +318,24 @@ impl ThemeStore {
         self.reduce_motion = enabled;
     }
 
-    /// 当前实际生效的配色（已应用高对比度覆盖）。
+    pub fn set_light(&mut self, enabled: bool) {
+        self.light = enabled;
+    }
+
+    pub fn is_light(&self) -> bool {
+        self.light && !self.high_contrast
+    }
+
+    /// 当前实际生效的配色（已应用浅色与高对比度覆盖；高对比度最后应用）。
     pub fn palette(&self) -> Palette {
-        let palette = self.current().palette;
-        if self.high_contrast {
-            palette.high_contrast()
-        } else {
-            palette
+        let mut palette = self.current().palette;
+        if self.light {
+            palette = palette.light();
         }
+        if self.high_contrast {
+            palette = palette.high_contrast();
+        }
+        palette
     }
 
     /// 解码当前主题的纹理。切换主题后调用；已加载则直接返回。
@@ -360,11 +403,21 @@ impl ThemeStore {
         // 高对比度用 2px 描边，普通模式维持 1px。
         let border_width = if self.high_contrast { 2.0 } else { 1.0 };
         let animation_time = if self.reduce_motion { 0.0 } else { 0.2 };
+        // 高对比度固定深色；浅色模式只在没有高对比度时生效。
+        let dark = !self.is_light();
 
-        ctx.set_theme(egui::ThemePreference::Dark);
+        ctx.set_theme(if dark {
+            egui::ThemePreference::Dark
+        } else {
+            egui::ThemePreference::Light
+        });
         ctx.all_styles_mut(|style| {
             style.animation_time = animation_time;
-            style.visuals = egui::Visuals::dark();
+            style.visuals = if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            };
             style.visuals.panel_fill = palette.bg_panel;
             style.visuals.window_fill = palette.bg_window;
             style.visuals.faint_bg_color = palette.bg_hover.gamma_multiply(0.55);
@@ -466,4 +519,33 @@ fn themed(id: &'static str, name: &str, description: &str, accent: u32, accent_s
         Palette::base(accent, accent_soft),
         text_map,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Palette;
+
+    fn luminance(color: egui::Color32) -> f32 {
+        0.2126 * color.r() as f32 / 255.0
+            + 0.7152 * color.g() as f32 / 255.0
+            + 0.0722 * color.b() as f32 / 255.0
+    }
+
+    /// 浅色模式：浅底 + 深字，且 accent_soft 是比 accent 更浅的底色。
+    #[test]
+    fn light_palette_flips_foreground_and_background() {
+        let dark = Palette::base(0xF03D52, 0x3D1F33);
+        let light = dark.light();
+        assert!(luminance(light.bg_window) > 0.8, "窗口底色应接近白");
+        assert!(luminance(light.bg_panel) > luminance(light.bg_window));
+        assert!(luminance(light.text_normal) < 0.2, "正文应接近黑");
+        assert!(luminance(light.text_sub) < luminance(light.bg_window));
+        // accent 保留主题色，accent_soft 向白色混合后更浅。
+        assert_eq!(light.accent, dark.accent);
+        assert!(luminance(light.accent_soft) > luminance(light.accent));
+        // 高对比度仍然最后应用：浅色 + 高对比度 = 黑底白字。
+        let both = light.high_contrast();
+        assert!(luminance(both.bg_window) < 0.05);
+        assert!(luminance(both.text_normal) > 0.95);
+    }
 }

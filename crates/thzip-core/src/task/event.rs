@@ -194,6 +194,12 @@ pub enum TaskEvent {
         report: Arc<ExtractReport>,
         source: PathBuf,
     },
+    /// 归档已转换成另一种格式；`path` 是输出文件。
+    Converted {
+        task: TaskId,
+        path: PathBuf,
+        report: Arc<FinishReport>,
+    },
     Failed {
         task: TaskId,
         error: FailReason,

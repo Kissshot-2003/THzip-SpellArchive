@@ -55,6 +55,7 @@ pub(crate) struct RowsKey {
     pub sort_key: SortKey,
     pub sort_asc: bool,
     pub only_anomalies: bool,
+    pub flat_view: bool,
 }
 
 #[derive(Clone, Copy)]

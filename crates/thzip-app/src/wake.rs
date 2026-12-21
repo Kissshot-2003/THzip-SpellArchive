@@ -9,6 +9,7 @@
 //! 线程退出：`WakeHub` 随 `ThzipApp` 一起析构时置 stop 标志；线程以
 //! 100ms 为步长检查，最多一个步长后退出。
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,10 +26,16 @@ const THEME_EVERY: Duration = Duration::from_secs(1);
 /// handoff 文件超过这个年龄视为陈旧残留，直接清理（与旧轮询一致）。
 const HANDOFF_STALE: Duration = Duration::from_secs(15);
 
+/// 被观察的归档及其已知修改时间。
+type ArchiveWatch = Option<(PathBuf, Option<std::time::SystemTime>)>;
+
 /// UI 与唤醒线程之间的共享状态。UI 侧只读/取走，线程侧只写入。
 pub(crate) struct WakeHub {
     startup: Arc<Mutex<Vec<StartupRequest>>>,
     theme_dirty: Arc<AtomicBool>,
+    /// 正在被观察的归档文件及其已知修改时间；None 表示没有打开的归档。
+    archive_watch: Arc<Mutex<ArchiveWatch>>,
+    archive_changed: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
 
@@ -48,6 +55,23 @@ impl WakeHub {
     pub(crate) fn mark_theme_dirty(&self) {
         self.theme_dirty.store(true, Ordering::Relaxed);
     }
+
+    /// 打开/切换/关闭归档时同步观察目标；同时清掉尚未消费的变更标志，
+    /// 避免自己刚写过的包触发一次多余的重载。
+    pub(crate) fn set_archive_watch(&self, path: Option<&Path>) {
+        let mtime = path
+            .and_then(|path| std::fs::metadata(path).ok())
+            .and_then(|meta| meta.modified().ok());
+        if let Ok(mut slot) = self.archive_watch.lock() {
+            *slot = path.map(|path| (path.to_path_buf(), mtime));
+        }
+        self.archive_changed.store(false, Ordering::Relaxed);
+    }
+
+    /// 归档文件在磁盘上被外部改动过；读走即清零。
+    pub(crate) fn take_archive_changed(&self) -> bool {
+        self.archive_changed.swap(false, Ordering::Relaxed)
+    }
 }
 
 impl Drop for WakeHub {
@@ -61,6 +85,8 @@ pub(crate) fn spawn(ctx: &egui::Context) -> WakeHub {
     let hub = WakeHub {
         startup: Arc::new(Mutex::new(Vec::new())),
         theme_dirty: Arc::new(AtomicBool::new(false)),
+        archive_watch: Arc::new(Mutex::new(None)),
+        archive_changed: Arc::new(AtomicBool::new(false)),
         stop: Arc::new(AtomicBool::new(false)),
     };
     // 启动时刻的签名作为基线：应用启动后 1 秒内的正常状态不会被当成"变化"。
@@ -71,17 +97,32 @@ pub(crate) fn spawn(ctx: &egui::Context) -> WakeHub {
             let ctx = ctx.clone();
             let startup = Arc::clone(&hub.startup);
             let theme_dirty = Arc::clone(&hub.theme_dirty);
+            let archive_watch = Arc::clone(&hub.archive_watch);
+            let archive_changed = Arc::clone(&hub.archive_changed);
             let stop = Arc::clone(&hub.stop);
-            move || run(ctx, startup, theme_dirty, stop, baseline)
+            move || {
+                run(
+                    ctx,
+                    startup,
+                    theme_dirty,
+                    archive_watch,
+                    archive_changed,
+                    stop,
+                    baseline,
+                )
+            }
         })
         .expect("spawn wake thread");
     hub
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     ctx: egui::Context,
     startup: Arc<Mutex<Vec<StartupRequest>>>,
     theme_dirty: Arc<AtomicBool>,
+    archive_watch: Arc<Mutex<ArchiveWatch>>,
+    archive_changed: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     mut signature: Option<(u64, std::time::SystemTime)>,
 ) {
@@ -109,6 +150,19 @@ fn run(
                 signature = current;
                 theme_dirty.store(true, Ordering::Relaxed);
                 wake = true;
+            }
+            // 打开的归档文件若被外部修改，1s 内感知并叫醒 UI 自动重载。
+            if let Ok(mut slot) = archive_watch.lock()
+                && let Some((path, known)) = slot.as_mut()
+            {
+                let current = std::fs::metadata(&*path)
+                    .ok()
+                    .and_then(|meta| meta.modified().ok());
+                if current.is_some() && current != *known {
+                    *known = current;
+                    archive_changed.store(true, Ordering::Relaxed);
+                    wake = true;
+                }
             }
         }
 

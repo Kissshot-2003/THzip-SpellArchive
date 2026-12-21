@@ -6,7 +6,7 @@ use thzip_core::plan::{OverwritePolicy, PlanWarning};
 use thzip_core::secret::SecretString;
 use thzip_core::types::ArchiveKind;
 
-use crate::app::{RelocateMode, ThzipApp, ZipPackMethod};
+use crate::app::{PackState, RelocateMode, ThzipApp, ZipPackMethod};
 use crate::i18n::TextKey;
 use crate::ui::format_bytes;
 
@@ -134,15 +134,93 @@ fn properties(app: &mut ThzipApp, ctx: &egui::Context) {
     }
 }
 
+/// 预览内容的静态标签（弹窗与停靠窗格共用）。
+pub struct PreviewLabels {
+    loading: String,
+    binary: String,
+    hex: String,
+    truncated: String,
+}
+
+pub fn preview_labels(app: &ThzipApp) -> PreviewLabels {
+    PreviewLabels {
+        loading: app.tr.t(TextKey::PreviewLoading),
+        binary: app.tr.t(TextKey::PreviewBinary),
+        hex: app.tr.t(TextKey::HexPreview),
+        truncated: app.tr.t(TextKey::PreviewTruncated),
+    }
+}
+
+/// 渲染预览内容：图片 > 文本 > 十六进制转储。
+pub fn preview_body(
+    ui: &mut egui::Ui,
+    preview: &mut crate::app::PreviewView,
+    palette: &crate::theme::Palette,
+    labels: &PreviewLabels,
+) {
+    if preview.loading {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(labels.loading.clone());
+        });
+        return;
+    }
+    if let Some(reason) = &preview.failed {
+        ui.label(egui::RichText::new(reason.to_string()).color(palette.error));
+    }
+    if preview.texture.is_none()
+        && let Some((size, rgba)) = &preview.image
+    {
+        let image = egui::ColorImage::from_rgba_unmultiplied(*size, rgba);
+        preview.texture = Some(ui.ctx().load_texture(
+            "preview-image",
+            image,
+            egui::TextureOptions::LINEAR,
+        ));
+    }
+    if let Some(texture) = &preview.texture {
+        let texture_size = texture.size_vec2();
+        let available = ui.available_size();
+        let scale = (available.x / texture_size.x)
+            .min(available.y / texture_size.y)
+            .min(1.0);
+        ui.image((texture.id(), texture_size * scale));
+    } else if let Some(text) = &preview.text {
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(text).monospace()).selectable(true));
+            });
+    } else {
+        // 二进制条目：给十六进制转储，比一句「无法预览」有用。
+        ui.horizontal(|ui| {
+            ui.label(labels.binary.clone());
+            ui.label(format_bytes(preview.data.len() as u64));
+            ui.label(egui::RichText::new(labels.hex.clone()).strong());
+        });
+        // 512 KiB 全量转储会把 UI 拖死；16 KiB 足够看清文件头。
+        const HEX_LIMIT: usize = 16 * 1024;
+        let data = &preview.data[..preview.data.len().min(HEX_LIMIT)];
+        let dump = hex_dump(data);
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(dump).monospace()).selectable(true));
+            });
+    }
+    if preview.truncated {
+        ui.label(egui::RichText::new(labels.truncated.clone()).color(palette.warning));
+    }
+}
+
 fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {
-    if app.preview.is_none() {
+    // 停靠窗格打开时弹窗不再重复显示同一内容。
+    if app.preview.is_none() || app.preview_pane {
         return;
     }
     let palette = app.themes.palette();
     let title_prefix = app.tr.t(TextKey::Preview);
-    let loading = app.tr.t(TextKey::PreviewLoading);
-    let binary = app.tr.t(TextKey::PreviewBinary);
-    let truncated_note = app.tr.t(TextKey::PreviewTruncated);
+    let labels = preview_labels(app);
     let prev_label = app.tr.t(TextKey::PreviousEntry);
     let next_label = app.tr.t(TextKey::NextEntry);
     let name = app
@@ -202,49 +280,7 @@ fn preview_window(app: &mut ThzipApp, ctx: &egui::Context) {
                 }
             });
             ui.separator();
-            if preview.loading {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(loading.clone());
-                });
-                return;
-            }
-            if let Some(reason) = &preview.failed {
-                ui.label(egui::RichText::new(reason.to_string()).color(palette.error));
-            }
-            if preview.texture.is_none()
-                && let Some((size, rgba)) = &preview.image
-            {
-                let image = egui::ColorImage::from_rgba_unmultiplied(*size, rgba);
-                preview.texture = Some(ui.ctx().load_texture(
-                    "preview-image",
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
-            if let Some(texture) = &preview.texture {
-                let texture_size = texture.size_vec2();
-                let available = ui.available_size();
-                let scale = (available.x / texture_size.x)
-                    .min(available.y / texture_size.y)
-                    .min(1.0);
-                ui.image((texture.id(), texture_size * scale));
-            } else if let Some(text) = &preview.text {
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(text).monospace())
-                                .selectable(true),
-                        );
-                    });
-            } else {
-                ui.label(binary.clone());
-                ui.label(format_bytes(preview.data.len() as u64));
-            }
-            if preview.truncated {
-                ui.label(egui::RichText::new(truncated_note.clone()).color(palette.warning));
-            }
+            preview_body(ui, preview, &palette, &labels);
         });
     if let Some(index) = navigate {
         app.preview_entry(index);
@@ -291,9 +327,12 @@ fn pack_dialog(app: &mut ThzipApp, ctx: &egui::Context) {
     let start_append = app.tr.t(TextKey::StartAppend);
     let overwrite_and_pack = app.tr.t(TextKey::OverwriteAndPack);
     let start_pack = app.tr.t(TextKey::StartPack);
+    let copy_cli = app.tr.t(TextKey::CopyCliCommand);
+    let cli_copied = app.tr.t(TextKey::CliCommandCopied);
     let cancel_label = app.tr.t(TextKey::Cancel);
     let mut open = true;
     let mut pick_files = false;
+    let mut copied = false;
     let mut pick_folder = false;
     let mut browse = false;
     let mut start = false;
@@ -592,6 +631,13 @@ fn pack_dialog(app: &mut ThzipApp, ctx: &egui::Context) {
                 if crate::ui::primary_button(ui, &palette, label).clicked() {
                     start = true;
                 }
+                // 把当前对话框里的选择导出成等价 CLI 命令：可学习、可脚本化。
+                if ui.button(&copy_cli).clicked()
+                    && let Some(command) = pack_cli_command(&app.pack_state)
+                {
+                    ui.ctx().copy_text(command);
+                    copied = true;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(cancel_label).clicked() {
                         cancel = true;
@@ -599,6 +645,10 @@ fn pack_dialog(app: &mut ThzipApp, ctx: &egui::Context) {
                 });
             });
         });
+
+    if copied {
+        app.status = cli_copied;
+    }
 
     if let Some(index) = apply_template {
         app.apply_pack_template(index);
@@ -845,6 +895,8 @@ fn password_prompt(app: &mut ThzipApp, ctx: &egui::Context) {
 
 fn precheck(app: &mut ThzipApp, ctx: &egui::Context) {
     let current_encoding = app.name_override;
+    // 先取出归档路径：随后 pending 会借走 app，闭包里就拿不到了。
+    let archive_path = app.archive_path.clone();
     let mut selected_encoding = current_encoding;
     let encoding_label = app.tr.t(TextKey::NameEncoding);
     let volumes_label = app.tr.t(TextKey::Volumes);
@@ -860,6 +912,8 @@ fn precheck(app: &mut ThzipApp, ctx: &egui::Context) {
     let palette = app.themes.palette();
     let title = app.tr.t(TextKey::Precheck);
     let start_label = app.tr.t(TextKey::StartExtract);
+    let copy_cli = app.tr.t(TextKey::CopyCliCommand);
+    let cli_copied = app.tr.t(TextKey::CliCommandCopied);
     let cancel_label = app.tr.t(TextKey::Cancel);
     let target_label = app.tr.t(TextKey::ExtractTo);
     let total_label = app.tr.t(TextKey::TotalSize);
@@ -920,6 +974,7 @@ fn precheck(app: &mut ThzipApp, ctx: &egui::Context) {
 
     let mut start = false;
     let mut cancel = false;
+    let mut copied = false;
     let mut open = true;
 
     egui::Window::new(title)
@@ -1082,6 +1137,18 @@ fn precheck(app: &mut ThzipApp, ctx: &egui::Context) {
                         start = true;
                     }
                 });
+                // 把当前预检参数导出成等价 CLI 命令。
+                if ui.button(&copy_cli).clicked()
+                    && let Some(command) = extract_cli_command(
+                        archive_path.as_deref(),
+                        &target,
+                        pending.policy,
+                        needs_password,
+                    )
+                {
+                    ui.ctx().copy_text(command);
+                    copied = true;
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(cancel_label).clicked() {
                         cancel = true;
@@ -1089,6 +1156,10 @@ fn precheck(app: &mut ThzipApp, ctx: &egui::Context) {
                 });
             });
         });
+
+    if copied {
+        app.status = cli_copied;
+    }
 
     if selected_encoding != current_encoding {
         app.apply_name_override(selected_encoding);
@@ -1103,3 +1174,191 @@ fn precheck(app: &mut ThzipApp, ctx: &egui::Context) {
 
 /// FAT32 单文件上限：4 GiB - 1。
 const FAT32_MAX_FILE: u64 = 4 * 1024 * 1024 * 1024 - 1;
+
+/// 命令行参数的通用引号：含空白或引号时整体加双引号，内部引号成对。
+fn quote_arg(text: &str) -> String {
+    if text.is_empty() || text.contains([' ', '\t', '"']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text.to_owned()
+    }
+}
+
+/// 打包对话框 → 等价 `thzip pack` 命令。密码不进命令（只留占位符）。
+fn pack_cli_command(state: &PackState) -> Option<String> {
+    let output = state.output.trim();
+    if output.is_empty() || state.sources.is_empty() {
+        return None;
+    }
+    let kind = crate::app::kind_for_output(std::path::Path::new(output));
+    let mut parts = vec!["thzip".to_owned(), "pack".to_owned(), quote_arg(output)];
+    for source in &state.sources {
+        parts.push(quote_arg(&source.display().to_string()));
+    }
+    if state.store {
+        parts.push("--store".to_owned());
+    } else if matches!(kind, Some(thzip_core::types::ArchiveKind::Zip)) {
+        parts.push("--method".to_owned());
+        parts.push(state.zip_method.key().to_owned());
+    }
+    if matches!(kind, Some(thzip_core::types::ArchiveKind::SevenZ)) {
+        parts.push("--7z-level".to_owned());
+        parts.push(state.sevenz_level.to_string());
+        if state.sevenz_dict_mib > 0 {
+            parts.push("--7z-dict".to_owned());
+            parts.push(state.sevenz_dict_mib.to_string());
+        }
+    }
+    if state.volume_mib > 0 {
+        parts.push("--volume-size".to_owned());
+        parts.push(state.volume_mib.to_string());
+    }
+    if state.append {
+        parts.push("--append".to_owned());
+    }
+    if !state.comment.trim().is_empty() {
+        parts.push("--comment".to_owned());
+        parts.push(quote_arg(state.comment.trim()));
+    }
+    if state.encrypt {
+        parts.push("--password".to_owned());
+        parts.push("<密码>".to_owned());
+    }
+    Some(parts.join(" "))
+}
+
+/// 预检对话框 → 等价 `thzip extract` 命令。
+fn extract_cli_command(
+    archive: Option<&std::path::Path>,
+    target: &str,
+    policy: OverwritePolicy,
+    needs_password: bool,
+) -> Option<String> {
+    let archive = archive?;
+    let mut parts = vec![
+        "thzip".to_owned(),
+        "extract".to_owned(),
+        quote_arg(&archive.display().to_string()),
+        quote_arg(target),
+    ];
+    match policy {
+        // Ask 在 CLI 里等价于默认的跳过；对话框不会选它（预检已给出冲突列表）。
+        OverwritePolicy::Ask | OverwritePolicy::Skip => {}
+        OverwritePolicy::Overwrite => parts.push("--force".to_owned()),
+        OverwritePolicy::Rename => parts.push("--rename".to_owned()),
+        OverwritePolicy::AutoNumber => parts.push("--number".to_owned()),
+    }
+    if needs_password {
+        parts.push("--password".to_owned());
+        parts.push("<密码>".to_owned());
+    }
+    Some(parts.join(" "))
+}
+
+/// 经典十六进制转储：偏移 + 16 字节十六进制 + ASCII 栏。
+fn hex_dump(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(16) * 80);
+    for (line, chunk) in data.chunks(16).enumerate() {
+        out.push_str(&format!("{:08X}  ", line * 16));
+        for byte in chunk {
+            out.push_str(&format!("{byte:02X} "));
+        }
+        for _ in chunk.len()..16 {
+            out.push_str("   ");
+        }
+        out.push_str(" |");
+        for byte in chunk {
+            let ch = *byte as char;
+            out.push(if ch.is_ascii_graphic() || ch == ' ' {
+                ch
+            } else {
+                '.'
+            });
+        }
+        out.push_str("|\n");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extract_cli_command, hex_dump, pack_cli_command, quote_arg};
+    use crate::app::{PackState, ZipPackMethod};
+    use std::path::{Path, PathBuf};
+    use thzip_core::plan::OverwritePolicy;
+
+    #[test]
+    fn hex_dump_lays_out_offsets_hex_and_ascii() {
+        let dump = hex_dump(b"AB\x00\xffCD");
+        let first = dump.lines().next().unwrap();
+        assert!(first.starts_with("00000000  41 42 00 FF 43 44"));
+        assert!(first.ends_with("|AB..CD|"));
+        // 恰好 16 字节时只有一行；17 字节时第二行偏移正确。
+        let dump = hex_dump(&[0u8; 17]);
+        let lines: Vec<_> = dump.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].starts_with("00000010"));
+    }
+
+    #[test]
+    fn quotes_only_when_needed() {
+        assert_eq!(quote_arg("plain"), "plain");
+        assert_eq!(quote_arg("with space"), "\"with space\"");
+        assert_eq!(quote_arg("say \"hi\""), "\"say \"\"hi\"\"\"");
+        assert_eq!(quote_arg(""), "\"\"");
+    }
+
+    #[test]
+    fn pack_command_maps_dialog_state_to_cli() {
+        let mut state = PackState {
+            output: "C:/out/a b.zip".to_owned(),
+            sources: vec![PathBuf::from("C:/in/x.txt")],
+            zip_method: ZipPackMethod::Zstd,
+            ..PackState::default()
+        };
+        let command = pack_cli_command(&state).unwrap();
+        assert_eq!(
+            command,
+            "thzip pack \"C:/out/a b.zip\" C:/in/x.txt --method zstd"
+        );
+
+        // 7z 输出：只带 7z 参数，zip 方法不出现。
+        state.output = "C:/out/a.7z".to_owned();
+        state.sevenz_level = 5;
+        state.sevenz_dict_mib = 16;
+        state.append = true;
+        let command = pack_cli_command(&state).unwrap();
+        assert_eq!(
+            command,
+            "thzip pack C:/out/a.7z C:/in/x.txt --7z-level 5 --7z-dict 16 --append"
+        );
+        // 没有输入或输出时不给命令。
+        state.sources.clear();
+        assert!(pack_cli_command(&state).is_none());
+    }
+
+    #[test]
+    fn extract_command_maps_policy_and_password() {
+        let command = extract_cli_command(
+            Some(Path::new("C:/a.zip")),
+            "C:/out dir",
+            OverwritePolicy::Rename,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            command,
+            "thzip extract C:/a.zip \"C:/out dir\" --rename --password <密码>"
+        );
+        // 跳过是默认策略，不写标志。
+        let command = extract_cli_command(
+            Some(Path::new("C:/a.zip")),
+            "C:/out",
+            OverwritePolicy::Skip,
+            false,
+        )
+        .unwrap();
+        assert_eq!(command, "thzip extract C:/a.zip C:/out");
+        assert!(extract_cli_command(None, "C:/out", OverwritePolicy::Skip, false).is_none());
+    }
+}

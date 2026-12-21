@@ -167,6 +167,39 @@ pub fn scan_inputs(inputs: &[PathBuf], limits: &Limits) -> Result<Vec<PackEntry>
     Ok(entries)
 }
 
+/// 扫描一个目录的**内容**：条目名是相对该目录的路径，不带目录名前缀。
+/// 用于「解到临时目录 → 按原条目名重新打包」的转换 / 重写场景。
+pub fn scan_dir_contents(root: &Path, limits: &Limits) -> Result<Vec<PackEntry>, ArchiveError> {
+    let mut children = Vec::new();
+    for item in std::fs::read_dir(root).map_err(|err| {
+        ArchiveError::Other(FailReason::ListFailed {
+            path: path_text(root),
+            detail: err.to_string(),
+        })
+    })? {
+        let item = item.map_err(|err| {
+            ArchiveError::Other(FailReason::ListFailed {
+                path: path_text(root),
+                detail: err.to_string(),
+            })
+        })?;
+        let child_name = item.file_name();
+        if child_name.is_empty() {
+            continue;
+        }
+        children.push((child_name, item.path()));
+    }
+    children.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    for (child_name, child_path) in children {
+        let name = normalize_entry_name(&child_name.to_string_lossy())?;
+        walk(&child_path, &name, 1, limits, &mut entries, &mut seen)?;
+    }
+    Ok(entries)
+}
+
 fn walk(
     path: &Path,
     name: &str,

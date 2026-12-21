@@ -696,14 +696,15 @@ impl ThzipApp {
     /// 归档文件被外部改动（另一个程序编辑、同步盘覆盖）时自动重载。
     /// 只在完全空闲时做：任务运行中或预检打开着时重载会把用户的操作目标换掉。
     fn maybe_reload_archive(&mut self) {
-        if !self.wake.take_archive_changed() {
-            return;
-        }
+        // 忙的时候不消费变更标志：否则任务结束后这次外部修改就被吞掉了。
         if self.pending_rewrite.is_some()
             || self.pending_extract.is_some()
             || self.pending_password.is_some()
             || self.has_active_tasks()
         {
+            return;
+        }
+        if !self.wake.take_archive_changed() {
             return;
         }
         let Some(path) = self.archive_path.clone() else {

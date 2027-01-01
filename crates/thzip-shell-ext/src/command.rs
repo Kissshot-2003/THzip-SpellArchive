@@ -4,8 +4,8 @@ use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{E_NOTIMPL, S_FALSE, S_OK};
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree, IBindCtx};
 use windows::Win32::UI::Shell::{
-    ECF_DEFAULT, ECS_ENABLED, IEnumExplorerCommand, IEnumExplorerCommand_Impl, IExplorerCommand,
-    IExplorerCommand_Impl, IShellItemArray, SIGDN_FILESYSPATH,
+    ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, IEnumExplorerCommand, IEnumExplorerCommand_Impl,
+    IExplorerCommand, IExplorerCommand_Impl, IShellItemArray, SIGDN_FILESYSPATH,
 };
 use windows::core::{GUID, HRESULT, PCWSTR, PWSTR, Ref, Result, implement};
 
@@ -134,6 +134,23 @@ fn selected_paths(items: Ref<IShellItemArray>) -> Vec<String> {
     paths
 }
 
+/// 与 thzip-app/shell_menu.rs 的 `ARCHIVE_EXTENSIONS` 保持一致。
+/// 菜单构建路径不做 IO，这里只按文件名后缀快速判断。
+const ARCHIVE_EXTENSIONS: [&str; 12] = [
+    ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst", ".lz4",
+];
+
+fn is_archive(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|name| {
+            ARCHIVE_EXTENSIONS
+                .iter()
+                .any(|extension| name.ends_with(extension))
+        })
+}
+
 /// 主程序位置：优先 `THZIP_EXE`，否则取本 DLL 同目录的 thzip-spellarchive.exe。
 fn main_exe() -> PathBuf {
     if let Ok(path) = std::env::var("THZIP_EXE")
@@ -232,10 +249,16 @@ impl IExplorerCommand_Impl for ExplorerCommand_Impl {
 
     fn GetState(
         &self,
-        _psiitemarray: Ref<IShellItemArray>,
+        psiitemarray: Ref<IShellItemArray>,
         _foktobeslow: windows::core::BOOL,
     ) -> Result<u32> {
-        Ok(ECS_ENABLED.0 as u32)
+        // 根命令只在真有选中项时出现；子命令各自再按类型判断。
+        let paths = selected_paths(psiitemarray);
+        Ok(if paths.is_empty() {
+            ECS_HIDDEN.0 as u32
+        } else {
+            ECS_ENABLED.0 as u32
+        })
     }
 
     fn Invoke(&self, psiitemarray: Ref<IShellItemArray>, _pbc: Ref<IBindCtx>) -> Result<()> {
@@ -273,10 +296,23 @@ impl IExplorerCommand_Impl for SubCommand_Impl {
 
     fn GetState(
         &self,
-        _psiitemarray: Ref<IShellItemArray>,
+        psiitemarray: Ref<IShellItemArray>,
         _foktobeslow: windows::core::BOOL,
     ) -> Result<u32> {
-        Ok(ECS_ENABLED.0 as u32)
+        let paths = selected_paths(psiitemarray);
+        let enabled = match self.verb {
+            // 「添加到 zip」对任意文件/目录都成立。
+            Verb::AddToZip => !paths.is_empty(),
+            // 打开/解压只对归档有意义。
+            _ => paths
+                .iter()
+                .any(|path| is_archive(std::path::Path::new(path))),
+        };
+        Ok(if enabled {
+            ECS_ENABLED.0 as u32
+        } else {
+            ECS_HIDDEN.0 as u32
+        })
     }
 
     fn Invoke(&self, psiitemarray: Ref<IShellItemArray>, _pbc: Ref<IBindCtx>) -> Result<()> {
@@ -336,5 +372,20 @@ impl IEnumExplorerCommand_Impl for SubCommands_Impl {
     fn Clone(&self) -> Result<IEnumExplorerCommand> {
         let index = *self.index.lock().expect("sub command index poisoned");
         Ok(SubCommands::new(index).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_archive;
+    use std::path::Path;
+
+    #[test]
+    fn archive_suffixes_match_the_app_list() {
+        assert!(is_archive(Path::new(r"C:\x\a.zip")));
+        assert!(is_archive(Path::new("a.TAR.GZ")));
+        assert!(is_archive(Path::new("a.7z")));
+        assert!(!is_archive(Path::new("a.txt")));
+        assert!(!is_archive(Path::new("no-extension")));
     }
 }
